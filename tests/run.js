@@ -136,6 +136,71 @@ const CLOCK = `if(!window.__real){ window.__real=today; window.__day=__real(); t
     eq(r[0], 11, 'today stairs'); eq(r[2], 7, 'yesterday stairs');
   });
 
+  await test('REGRESSION: late shortcut water for yesterday ticks the water quest for yesterday', () => {
+    const r = A.run(`const t=today(), y=addDays(t,-1); S.habits[y]={}; S.doneDays=S.doneDays||{}; S.doneDays[y]=[];
+      window.Android={pullQuickLogs:()=>JSON.stringify({date:t,water:0,teeth:0,stairs:0,prev_date:y,prev:{water:14,teeth:0,stairs:1}})};
+      pullQuickLogs(); delete window.Android; const q=S.tasks.find(x=>x.link&&x.link.ex==='tracker:water'); doneOn(y).has(q.id)`);
+    eq(r, true);
+  });
+  await test('Muse link: status file lists open quests and to-dos; Drive backup never contains the API key', () => {
+    const r = A.run(`const files={}, links={status:'system-status.txt',backup:'system-backup.json'};
+      window.Android={writeSyncFile:(k,c)=>{files[k]=c;return true;}, syncFileName:k=>links[k]||'', setReminder(){}, setQuickLog(){}};
+      window._sync=null; S.gut=S.gut||{}; S.gut.ai=Object.assign(S.gut.ai||{},{key:'sk-ant-TEST'}); S.driveBackup=null;
+      S.todos.push({id:'dM',text:'Muse test to-do',diff:'easy',sub:'Focus',due:addDays(today(),-1),done:null});
+      syncMuse(true); delete window.Android; window._sync=null;
+      const open=S.tasks.find(t=>t.last!==today());
+      [!!files.status, files.status.includes('Muse test to-do (OVERDUE'), !open||files.status.includes(open.name), files.status.includes('sk-ant')||files.backup.includes('sk-ant-TEST'), S.gut.ai.key, (S.backups||[]).includes(today())]`);
+    ok(r[0], 'status not written'); ok(r[1], 'overdue to-do missing'); ok(r[2], 'open quest missing'); eq(r[3], false, 'API key leaked'); eq(r[4], 'sk-ant-TEST', 'key removed from app'); ok(r[5], 'backup not counted');
+  });
+
+
+  // ---------- Muse live connection ----------
+  await test('Muse connection: applies queued changes, reports results, keeps keys out of backups', async () => {
+    const r = await A.run(`(async()=>{
+      const sent=[]; let queue=[]; const realFetch=window.fetch;
+      window.fetch=async(url,opt)=>{ const b=JSON.parse(opt.body||'{}'); sent.push({url,auth:(opt.headers||{}).Authorization,b});
+        if(url.endsWith('/register')) return {ok:true,status:201,json:async()=>({deviceKey:'sys_DEVICE',mcpUrl:'https://x/systemMcp/k/sys_MUSE',apiUrl:'https://x/systemApi/k/sys_MUSE'})};
+        const out=queue; queue=[]; return {ok:true,status:200,json:async()=>({commands:out})}; };
+      await cloudConnect(); closeModal();
+      const t=S.tasks.find(x=>x.last!==today()&&!x.link); const xp0=S.log.length;
+      const step=(S.quests||[]).find(q=>q.status!=='done'&&q.steps.some(s=>!s.d)); const si=step?step.steps.findIndex(s=>!s.d):-1;
+      const w0=habitCount('water');
+      queue=[{id:'c1',type:'tick_quest',args:{task_id:t.id,date:today()},summary:'Tick'},
+             {id:'c2',type:'add_todo',args:{text:'Buy milk from Muse',difficulty:'easy',due:null,subcategory:null},summary:'Add'},
+             {id:'c3',type:'log_tracker',args:{tracker:'water',amount:2,date:today()},summary:'Water'},
+             {id:'c4',type:'tick_quest',args:{task_id:'gone',date:today()},summary:'Bad'}].concat(step?[{id:'c5',type:'complete_quest_step',args:{quest_id:step.id,step_index:si},summary:'Step'}]:[]);
+      await cloudSync();
+      const last=sent[sent.length-1].b; const ids=last.results.map(x=>x.id+':'+x.ok).join(',');
+      const backup=museBackupJSON();
+      return { connected:cloudOn(), auth:sent[1].auth, statusSent:!!(sent[1].b.status&&sent[1].b.status.tasks.length), ticked:t.last===today(), xp:S.log.length>xp0,
+        todo:S.todos.some(x=>x.text==='Buy milk from Muse'&&x.via==='muse'), water:habitCount('water')-w0, step:step?step.steps[si].d:true, ids,
+        leak:backup.includes('sys_DEVICE'), noKeyInStatus:!JSON.stringify(sent[1].b.status).includes('sys_'), textOk:typeof sent[1].b.status.text==='string', ui:(renderCloud(),document.getElementById('cloudBox')?document.getElementById('cloudBox').textContent:'') };
+    })()`);
+    ok(r.connected, 'not connected'); eq(r.auth, 'Bearer sys_DEVICE'); ok(r.statusSent, 'status not pushed'); ok(r.ticked, 'quest not ticked'); ok(r.xp, 'no XP');
+    ok(r.todo, 'to-do not added'); eq(r.water, 2, 'water'); ok(r.step, 'quest step not ticked');
+    ok(/c1:true/.test(r.ids) && /c2:true/.test(r.ids) && /c3:true/.test(r.ids) && /c4:false/.test(r.ids), 'results: ' + r.ids);
+    eq(r.leak, false, 'device key in backup'); ok(r.noKeyInStatus, 'key in status'); ok(r.textOk, 'status text missing');
+    eq(A.errors.length, 0, A.errors.join(' | '));
+  });
+  await test("Muse ticks for yesterday count before the overnight judgement", async () => {
+    const F0 = await boot(); const st = F0.run(`(()=>{ const s=JSON.parse(JSON.stringify(S)); s.cloud={dev:'sys_DEV2',mcp:'m',api:'a',at:0,err:''}; s.lastProcessed=addDays(today(),-1);
+      s.tasks.forEach(t=>{ if(t.last===addDays(today(),-1)||t.last===today()) t.last=addDays(today(),-2); }); delete s.doneDays[addDays(today(),-1)]; delete s.doneDays[today()];
+      s.hp=MAXHP; s.tokens=0; s.restDays={}; return s; })()`);
+    const y = F0.run(`addDays(today(),-1)`); F0.close();
+    const need = Math.min(st.threshold || 6, st.tasks.length);
+    const cmds = st.tasks.filter(t => !t.link).slice(0, need).map((t, i) => ({ id: 'y' + i, type: 'tick_quest', args: { task_id: t.id, date: y }, summary: 'Tick' }));
+    const ok2 = cmds.length >= need;
+    const dom = new JSDOM(HTML, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://the-system.test/',
+      beforeParse(w) { w.scrollTo = () => {}; w.matchMedia = () => ({ matches: false, addEventListener() {}, addListener() {} });
+        let first = true; w.fetch = async (url) => { const out = url.includes('/systemApi/sync') && first ? cmds : []; if (url.includes('/systemApi/sync')) first = false; return { ok: true, status: 200, json: async () => ({ commands: out }) }; };
+        w.localStorage.setItem(KEY, JSON.stringify(st)); } });
+    await new Promise(r => setTimeout(r, 1500));
+    const w = dom.window; const res = w.eval(`({hp:S.hp, done:doneOn(addDays(today(),-1)).size, lp:S.lastProcessed===today()})`);
+    w.close();
+    ok(ok2 ? res.done >= need : true, 'yesterday ticks not counted: ' + res.done);
+    if (ok2) eq(res.hp, st.hp, 'HP lost despite Muse ticks'); ok(res.lp, 'day not judged after sync');
+  });
+
   // ---------- persistence ----------
   const snapshot = A.run(`save(); JSON.parse(localStorage.getItem('${KEY}'))`);
   A.close();
