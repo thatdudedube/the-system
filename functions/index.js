@@ -1,6 +1,6 @@
-/* The System's cloud link. Deployed as its own codebase ("system") in the Ribbon Firebase project.
+/* The System's cloud link. Deployed as codebase "system" to its own Firebase project (the-system-8dcbf).
    The phone app pushes its status and collects queued changes; Muse/Claude read the status and queue changes.
-   Collections (server only; client rules deny them): systemKeys, system, systemCommands, systemUsage. */
+   Collections (server only; the database is in production mode, so clients are denied): systemKeys, system, systemCommands, systemUsage. */
 const { onRequest } = require("firebase-functions/v2/https");
 const { setGlobalOptions, logger } = require("firebase-functions/v2");
 const admin = require("firebase-admin");
@@ -26,8 +26,13 @@ async function bump(id, limit) {
   return n <= limit;
 }
 async function keyOwner(req) {
-  const k = L.keyFromRequest(req.headers, req.path); if (!k) return null;
-  const s = await db.doc("systemKeys/" + L.hashKey(k)).get(); return s.exists ? s.data() : null;   /* { acct, role } */
+  const k = L.keyFromRequest(req.headers, req.path, req.query);
+  /* On a refusal, log only the SHAPE of the request (header and query names, auth scheme), never a key, to see how a client sends it. */
+  const shape = why => logger.warn("key refused: " + why, { headers: Object.keys(req.headers || {}).sort(), query: Object.keys(req.query || {}),
+    authScheme: String(req.headers.authorization || "").trim().split(/\s+/)[0].slice(0, 12), authLength: String(req.headers.authorization || "").length,
+    path: String(req.path || "").replace(/sys_[A-Za-z0-9_-]*/g, "sys_…"), method: req.method });
+  if (!k) { shape("no key found"); return null; }
+  const s = await db.doc("systemKeys/" + L.hashKey(k)).get(); if (!s.exists) shape("unknown key"); return s.exists ? s.data() : null;   /* { acct, role } */
 }
 async function issueKey(acct, role) { const k = L.newKey(); await db.doc("systemKeys/" + L.hashKey(k)).set({ acct, role, createdAt: Date.now() }); return k; }
 async function dropKeys(acct, role) { const s = await db.collection("systemKeys").where("acct", "==", acct).get(); await Promise.all(s.docs.filter(d => !role || d.data().role === role).map(d => d.ref.delete())); }
