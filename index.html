@@ -495,6 +495,10 @@ body.locked .app,body.locked .nav{filter:blur(16px);pointer-events:none;user-sel
             <label>Your subcategories <span class="muted">(added to a skill; usable in quests, goals and actions)</span></label>
       <div id="customSubs"></div>
       <div class="row" style="gap:6px;margin-top:6px;flex-wrap:nowrap"><input id="cs-name" style="flex:1;min-width:0" placeholder="e.g. Language (tap it later to describe it)"><select id="cs-skill" style="flex:none;width:auto"></select><button class="btn primary" style="flex:none" onclick="addCustomSub()">Add</button></div>
+      <label>Muse connection <span class="muted">(live, two-way: Muse can read your quests and tick things off)</span></label>
+      <div id="cloudBox"></div>
+      <label>Muse via Google Drive <span class="muted">(read-only file and daily backup)</span></label>
+      <div id="museBox"></div>
       <label>Simple mode <span class="muted">(hides Food, the weekly boss, shadow army and Rise rating; potions and boxes stay)</span></label>
       <select id="simpleOn" onchange="S.simple=this.value==='1';save();render()"><option value="0">Off</option><option value="1">On</option></select>
       <label>App version</label>
@@ -762,7 +766,7 @@ function load(){ try{const r=localStorage.getItem(KEY); S=r?JSON.parse(r):fresh(
     } S.titles=S.titles||['Newly awakened']; S.boxes=S.boxes||0; S.emergency=S.emergency||null; S.boss=S.boss||null; S.dungeon=S.dungeon||null; S.mood=S.mood||{}; S.learn=S.learn||{}; S.srs=S.srs||{}; S.practice=S.practice||{}; S.notes=S.notes||{}; ensureWorkouts(); S.journal=S.journal||{}; S.food=S.food||{}; S.kcalTarget=S.kcalTarget||1700; S.foodFav=S.foodFav||[]; S.dungeonBest=S.dungeonBest||{}; S.workouts=S.workouts||[{id:'w2',name:'50-rep kettlebell circuit',rounds:1,items:[{ex:'kb_goblet',variant:'16 kg',amt:50},{ex:'kb_row',variant:'16 kg',amt:50},{ex:'kb_halo',variant:'16 kg',amt:50},{ex:'kb_press',variant:'16 kg',amt:50},{ex:'kb_tri',variant:'16 kg',amt:50}]},{id:'w1',name:'20-min kettlebell EMOM',rounds:4,items:[{ex:'kb_clean',variant:'16 kg',amt:15},{ex:'kb_swing',variant:'16 kg',amt:10},{ex:'pushups',variant:'Standard',amt:15},{ex:'kb_thruster',variant:'16 kg',amt:10},{ex:'kb_highpull',variant:'16 kg',amt:15}]}]; S.restDays=S.restDays||{}; S.booksRead=S.booksRead||{}; S.reminder=S.reminder||{on:true,time:'21:00'}; S.quickLog=false; if(!S.foodMerged){ S.foodMerged=true; S.tasks=S.tasks.filter(t=>!/healthy (lunch|dinner)/i.test(t.name)); if(!S.tasks.some(t=>t.link&&t.link.ex==='tracker:food')) S.tasks.push({id:'tfood',name:'Healthy eating',diff:'medium',primary:'Nutrition',secondary:['Longevity','Self-Discipline'],essential:false,link:{ex:'tracker:food',target:1},streak:0,best:0,last:null}); } if(S.avatars.hunter&&!S.avatars.f5){S.avatars.f5=S.avatars.hunter;} if(!S.avatars.f5) S.avatars.f5=DEFAULT_AVATAR; for(const k in FORM_IMAGES) if(!S.avatars[k]||!S.customAvatars||!S.customAvatars[k]) S.avatars[k]=FORM_IMAGES[k];
   for(const t of S.tasks){ if(!t.link){ if(/push-?ups?/i.test(t.name)) t.link={ex:'pushups',target:parseInt(t.name)||100}; else if(/plank/i.test(t.name)) t.link={ex:'plank',target:60}; else if(/run/i.test(t.name)&&/km/i.test(t.name)) t.link={ex:'run',target:parseFloat(t.name.match(/[\d.]+/)?.[0])||5}; } } }
 function save(){ try{ const d=today(); S.doneDays=S.doneDays||{}; S.doneDays[d]=S.tasks.filter(t=>t.last===d).map(t=>t.id); const ks=Object.keys(S.doneDays).sort(); while(ks.length>120) delete S.doneDays[ks.shift()]; if(S.events&&S.events.length>600) S.events=S.events.slice(-500); localStorage.setItem(KEY,JSON.stringify(S)); }
-  catch(e){ if(!window._saveWarn||Date.now()-window._saveWarn>60000){ window._saveWarn=Date.now(); try{ sys('SAVE FAILED','Progress could not be stored on this phone ('+(e&&e.name||'error')+'). Export a backup from Settings now.'); }catch(_){} } } try{ if(S&&S.reminder) syncReminder(); if(S) syncQuickLog(); }catch(e){} }
+  catch(e){ if(!window._saveWarn||Date.now()-window._saveWarn>60000){ window._saveWarn=Date.now(); try{ sys('SAVE FAILED','Progress could not be stored on this phone ('+(e&&e.name||'error')+'). Export a backup from Settings now.'); }catch(_){} } } try{ if(S&&S.reminder) syncReminder(); if(S) syncQuickLog(); scheduleMuse(); scheduleCloud(); }catch(e){} }
 function today(d=new Date()){ return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
 function addDays(s,n){ const d=new Date(s+'T12:00:00'); d.setDate(d.getDate()+n); return today(d); }
 function dayIndex(s=S){ const a=new Date(s.start+'T12:00:00'), b=new Date(today()+'T12:00:00'); return Math.floor((b-a)/864e5)+1; }
@@ -1144,6 +1148,141 @@ function statusEffects(){ const F=[]; const st=hpState(); const d=today();
   if(S.emergency&&!S.emergency.done&&!S.emergency.failed&&S.emergency.date===d&&Date.now()<S.emergency.expires) F.push({n:'EMERGENCY',c:'warn',d:'An emergency quest is active — check the Quests tab.'});
   if(((S.healLog||{})[d]||0)>=HEAL_CAP) F.push({n:'HEAL CAPPED',c:'warn',d:'You\'ve reached today\'s 150 HP healing limit. End-of-day heals still apply.'});
   return F; }
+
+/* ---- Muse link: a status file (and optional backup) in Google Drive ---- */
+function museLinked(slot){ try{ if(!(window.Android&&Android.syncFileName)) return ''; window._sync=window._sync||{}; if(!(slot in window._sync)) window._sync[slot]=Android.syncFileName(slot)||''; return window._sync[slot]; }catch(e){ return ''; } }
+function museWeekLeft(){ return Math.max(0,Math.round((new Date(addDays(weekKey(),6)+'T12:00:00')-new Date(today()+'T12:00:00'))/864e5)); }
+function museLines(full){ const d=today(), now=new Date(), y=addDays(d,-1); const done=S.tasks.filter(t=>t.last===d), open=S.tasks.filter(t=>t.last!==d); const need=Math.min(S.threshold||6,S.tasks.length); const st=hpState(); const L=[];
+  L.push('THE SYSTEM: status for '+(S.name||'Hunter'));
+  L.push('Updated: '+d+' at '+now.toTimeString().slice(0,5)+' (UK time). If this date is not today, the app has not been opened today.');
+  L.push('');
+  L.push('TODAY');
+  L.push('- Daily quests: '+done.length+' of '+S.tasks.length+' done. Pass mark '+need+': '+(done.length>=need?'reached.':(need-done.length)+' more needed before midnight, or he loses a heart (100 HP).'));
+  if((S.restDays||{})[d]) L.push('- Rest day: no penalty tonight.');
+  L.push('- HP '+S.hp+'/'+MAXHP+(st?' ('+st.label.toLowerCase()+', XP x'+st.m+')':' (full)')+'. Shields: '+S.tokens+'. Pass streak: '+(S.passStreak||0)+' days.');
+  const yd=doneOn(y); const yn=S.tasks.filter(t=>yd.has(t.id)).length; L.push('- Yesterday: '+yn+' of '+S.tasks.length+' quests'+(yn>=need?' (passed).':' (missed the pass mark).'));
+  const E=S.emergency; if(E&&E.date===d&&E.done===false&&Date.now()<E.expires){ const e=EMERGENCIES[E.id]; L.push(''); L.push('ACTIVE EMERGENCY QUEST: '+e.n+'. '+e.d+' Expires at '+new Date(E.expires).toTimeString().slice(0,5)+'. Reward '+e.xp+' XP.'); }
+  L.push(''); L.push('OPEN DAILY QUESTS'+(open.length?'':': none, all done'));
+  open.forEach(t=>L.push('- '+t.name+(t.link?' ('+linkTotal(t)+'/'+targetOf(t)+' '+linkUnit(t)+')':'')+((t.streak||0)>=3?' [streak '+t.streak+' days at risk]':'')));
+  const todos=(S.todos||[]).filter(x=>!x.done).sort((a,b)=>(a.due||'9')<(b.due||'9')?-1:1);
+  L.push(''); L.push('TO-DOS'+(todos.length?'':': none open'));
+  todos.slice(0,full?30:8).forEach(x=>L.push('- '+x.text+(x.due?(x.due<d?' (OVERDUE, was due '+x.due+')':x.due===d?' (due today)':' (due '+x.due+')'):'')));
+  const qs=(S.quests||[]).filter(q=>q.status!=='done');
+  if(qs.length){ L.push(''); L.push('QUESTS'); qs.forEach(q=>{ const n=q.steps.filter(x=>x.d).length, nx=q.steps.find(x=>!x.d); L.push('- '+q.name+': '+n+'/'+q.steps.length+' steps'+(nx?'. Next step: '+nx.t:'')); }); }
+  if(full){ const wk=periodKey('week'), f=periodFilter('week'), G=[];
+    for(const g of AUTO_GOALS){ if(g.period!=='week'||gHidden(g)||S.goalsDone[g.id+'|'+wk]) continue; const v=g.prog(f), t=gTarget(g); if(v<t) G.push('- '+gName(g)+': '+fmt(Math.round(v*10)/10)+' of '+fmt(t)); }
+    for(const g of (S.manualGoals||[])){ if(g.period!=='week'||S.goalsDone[g.id+'|'+wk]) continue; const c=(S.manualCounts||{})[g.id+'|'+wk]||0; if(c<g.target) G.push('- '+g.name+': '+c+' of '+g.target); }
+    L.push(''); L.push('WEEKLY GOALS NOT YET MET ('+museWeekLeft()+' days left this week)'+(G.length?'':': none')); L.push(...G);
+    if(S.boss&&!S.boss.defeated){ L.push(''); L.push('WEEKLY BOSS: '+S.boss.name+', '+fmt(Math.max(0,S.boss.maxHp-bossDamage()))+' HP left (every XP he earns this week is damage).'); }
+    L.push(''); L.push('TRACKERS TODAY: water '+habitCount('water')+'/8 cups, brush & floss '+habitCount('teeth')+'/2, stairs '+habitCount('stairs')+'/20 flights, steps '+fmt(habitCount('steps'))+'.');
+    L.push(''); L.push('FOR THE ASSISTANT: Use this to nudge him about what is still open. Keep messages short. Only the app can mark things done, so never claim something is done or change anything. If "Updated" is not today, remind him to open The System.'); }
+  return L; }
+function museStatus(){ return museLines(true).join('\n'); }
+function museBrief(){ return museLines(false).join('\n'); }
+let _museT=null;
+function scheduleMuse(){ if(!(window.Android&&Android.writeSyncFile)) return; clearTimeout(_museT); _museT=setTimeout(()=>syncMuse(false),4000); }
+function museBackupJSON(){ const c=JSON.parse(JSON.stringify(S)); try{ if(c.gut&&c.gut.ai) c.gut.ai.key=''; if(c.cloud) c.cloud=null; }catch(e){} return JSON.stringify(c); }
+function syncMuse(force){ try{ if(!(window.Android&&Android.writeSyncFile)) return; let changed=false;
+  if(museLinked('status')){ const st=museStatus(), body=st.split('\n').slice(2).join('\n'), now=Date.now();
+    if(force||body!==window._museBody||now-(window._museAt||0)>3600e3){ if(Android.writeSyncFile('status',st)){ window._museBody=body; window._museAt=now; S.museAt=new Date().toISOString(); window._museErr=0; } else if(!window._museErr){ window._museErr=1; sys('Muse link','Could not update the status file in Drive. Re-link it in Settings.'); } } }
+  const d=today(); if(museLinked('backup')&&(force||S.driveBackup!==d)){ if(Android.writeSyncFile('backup',museBackupJSON())){ if(S.driveBackup!==d){ S.driveBackup=d; S.backups=S.backups||[]; if(!S.backups.includes(d)) S.backups.push(d); changed=true; } } }
+  if(changed) save(); const el=document.getElementById('museBox'); if(el&&el.offsetParent) renderMuse(); }catch(e){} }
+window.onSyncLinked=(slot,ok)=>{ window._sync=null; if(ok){ sys('Muse link',slot==='status'?'Status file linked. Muse can read it from your Drive.':'Drive backup linked. One backup a day from now on.'); if(slot==='backup') S.driveBackup=null; syncMuse(true); } else sys('Muse link','No file chosen.'); renderMuse(); };
+function museLink(slot){ if(!(window.Android&&Android.pickSyncFile)){ sys('Muse link','Linking a Drive file works in the installed app.'); return; } Android.pickSyncFile(slot,slot==='status'?'system-status.txt':'system-backup.json',slot==='status'?'text/plain':'application/json'); }
+function museUnlink(slot){ confirmBox(slot==='status'?'Stop updating the status file in Drive? The file stays in Drive; delete it there if you want it gone.':'Stop daily backups to Drive? Existing backup stays in Drive.').then(ok=>{ if(!ok) return; try{ Android.unlinkSyncFile(slot); }catch(e){} window._sync=null; renderMuse(); }); }
+function sendToMuse(){ window.open('https://wa.me/?text='+encodeURIComponent(museBrief()),'_blank'); }
+const MUSE_PROMPT=`My habit app, The System, keeps a file in my Google Drive called system-status.txt. It always holds my latest outstanding tasks, and it updates whenever I use the app.
+
+Please:
+1. Read system-status.txt every day at 12:30 and 19:30.
+2. At 19:30, if the pass mark is not reached, message me the quests still needed to reach it, one short line each.
+3. At 12:30, remind me of any to-do that is overdue or due today.
+4. If an emergency quest is active, tell me what it is and when it expires.
+5. If the "Updated" date is not today, remind me to open The System.
+6. On Sunday at 12:30, list the weekly goals I haven't met yet.
+
+Never mark anything as done or change anything; only I can, in the app. Keep each message under 5 lines.`;
+function showMuseSetup(){ document.getElementById('modalBody').innerHTML=`<h2>Set up Muse</h2><div style="font-size:14px;line-height:1.5"><b>1.</b> In Muse: Settings → Connectors → connect <b>Google Drive</b> (or Google Workspace).<br><b>2.</b> Paste this into a Muse chat:</div><textarea id="musePrompt" style="min-height:230px;font-size:13px;margin-top:8px" readonly>${esc(MUSE_PROMPT)}</textarea><div class="row" style="margin-top:12px;gap:8px"><button class="btn primary" onclick="const t=document.getElementById('musePrompt');t.select();try{navigator.clipboard.writeText(t.value).then(()=>sys('Copied','Paste it into Muse.'),()=>{document.execCommand('copy');sys('Copied','Paste it into Muse.');});}catch(e){document.execCommand('copy');sys('Copied','Paste it into Muse.');}">Copy</button><button class="btn" onclick="closeModal()">Close</button></div>`; document.getElementById('modal').classList.add('on'); }
+function renderMuse(){ const el=document.getElementById('museBox'); if(!el) return; const native=!!(window.Android&&Android.pickSyncFile); const st=museLinked('status'), bk=museLinked('backup');
+  const row=(slot,label,name,extra)=>`<div class="sub"><b>${label}<br><span class="muted" style="font-weight:400;font-size:12px">${name?esc(name)+(extra?' · '+extra:''):'Not linked'}</span></b><span>${name?`<button class="btn sm" onclick="museUnlink('${slot}')">Unlink</button>`:`<button class="btn sm primary" onclick="museLink('${slot}')">Link</button>`}</span></div>`;
+  el.innerHTML=(native?row('status','Status file for Muse',st,S.museAt&&st?'updated '+new Date(S.museAt).toTimeString().slice(0,5):'')+row('backup','Daily backup',bk,S.driveBackup&&bk?'last '+S.driveBackup.slice(5):''):'<div class="muted" style="font-size:12px">Drive linking works in the installed app.</div>')+`<div class="row" style="gap:6px;margin-top:8px"><button class="btn sm" style="flex:1" onclick="showMuseSetup()">Muse instructions</button><button class="btn sm" style="flex:1" onclick="sendToMuse()">Send to Muse now</button></div>`; }
+
+/* ---- Muse connection (live, two-way): The System's own small server in the Ribbon Firebase project ----
+   The app pushes its status and collects changes Muse queued; Muse reads status and queues changes through an MCP connector. */
+const CLOUD_BASE='https://europe-west2-ribbon-a1d6f.cloudfunctions.net';
+function cloudOn(){ return !!(S.cloud&&S.cloud.dev); }
+function museJSON(){ const d=today(), now=new Date(); const need=Math.min(S.threshold||6,S.tasks.length); const st=hpState(); const y=addDays(d,-1), yd=doneOn(y);
+  const E=S.emergency; const em=(E&&E.date===d&&E.done===false&&Date.now()<E.expires)?{name:EMERGENCIES[E.id].n,task:EMERGENCIES[E.id].d,expires:new Date(E.expires).toTimeString().slice(0,5),xp:EMERGENCIES[E.id].xp}:null;
+  const wk=periodKey('week'), f=periodFilter('week'), goals=[];
+  for(const g of AUTO_GOALS){ if(g.period!=='week'||gHidden(g)) continue; goals.push({name:gName(g),progress:Math.round(g.prog(f)*10)/10,target:gTarget(g),met:!!S.goalsDone[g.id+'|'+wk]}); }
+  for(const g of (S.manualGoals||[])){ if(g.period!=='week') continue; goals.push({name:g.name,progress:(S.manualCounts||{})[g.id+'|'+wk]||0,target:g.target,met:!!S.goalsDone[g.id+'|'+wk]}); }
+  return { v:1, name:S.name||'Hunter', date:d, time:now.toTimeString().slice(0,5),
+    passMark:need, doneToday:S.tasks.filter(t=>t.last===d).length, totalQuests:S.tasks.length, stillNeeded:Math.max(0,need-S.tasks.filter(t=>t.last===d).length), restDay:!!(S.restDays||{})[d],
+    hp:S.hp, maxHp:MAXHP, xpMultiplier:st?st.m:1, shields:S.tokens, passStreak:S.passStreak||0, level:charLevel(S).lvl, rank:rankOf(charLevel(S).lvl),
+    yesterday:{done:S.tasks.filter(t=>yd.has(t.id)).length, passed:S.tasks.filter(t=>yd.has(t.id)).length>=need},
+    tasks:S.tasks.map(t=>({id:t.id,name:t.name,done:t.last===d,streak:t.streak||0,difficulty:t.diff,progress:t.link?linkTotal(t)+'/'+targetOf(t)+' '+linkUnit(t):undefined})),
+    todos:(S.todos||[]).filter(x=>!x.done).map(x=>({id:x.id,text:x.text,due:x.due||null,overdue:!!(x.due&&x.due<d),difficulty:x.diff})),
+    quests:(S.quests||[]).filter(q=>q.status!=='done').map(q=>({id:q.id,name:q.name,steps:q.steps.map((x,i)=>({i,t:x.t,done:!!x.d}))})),
+    trackers:{water:{count:habitCount('water'),target:8,unit:'cups'},teeth:{count:habitCount('teeth'),target:2},stairs:{count:habitCount('stairs'),target:20,unit:'flights'},steps:{count:habitCount('steps'),target:10000}},
+    weeklyGoals:goals, daysLeftInWeek:museWeekLeft(), emergency:em,
+    boss:(S.boss&&!S.boss.defeated)?{name:S.boss.name,hpLeft:Math.max(0,S.boss.maxHp-bossDamage())}:null,
+    text:museStatus() }; }
+function creditTaskDay(t,d){ S.doneDays=S.doneDays||{}; const ids=new Set(S.doneDays[d]||[]); if(ids.has(t.id)) return false; ids.add(t.id); S.doneDays[d]=[...ids];
+  if(!t.link){ const base=DIFF[t.diff].xp*weakMult(); S.log.push({task:t.id,date:d,sub:t.primary,xp:Math.round(base)}); (t.secondary||[]).slice(0,3).forEach(sub=>S.log.push({task:t.id,date:d,sub,xp:Math.round(base*.25)})); recomputeRecap(d); }
+  if(d>(t.last||'')){ t.streak=(t.last===prevActiveDay(d))?(t.streak||0)+1:1; t.best=Math.max(t.best||0,t.streak); t.last=d; }
+  return true; }
+function applyCloudCommand(c){ const a=c.args||{}, d0=today();
+  const task=id=>S.tasks.find(x=>x.id===id);
+  switch(c.type){
+    case 'tick_quest':{ const t=task(a.task_id); if(!t) return {ok:false,msg:'That daily quest no longer exists.'}; const d=a.date||d0;
+      if(d===d0){ if(t.last===d0) return {ok:true,msg:'Already done today.'}; toggleTask(t.id); return {ok:true,msg:'Ticked.'}; }
+      if(doneOn(d).has(t.id)) return {ok:true,msg:'Already counted for '+d+'.'};
+      const judged=d<S.lastProcessed; creditTaskDay(t,d); save(); return {ok:true,msg:judged?'XP added for '+d+', but that day had already been judged, so HP did not change.':'Counted for '+d+'.'}; }
+    case 'untick_quest':{ const t=task(a.task_id); if(!t) return {ok:false,msg:'That daily quest no longer exists.'}; if(t.last!==d0) return {ok:true,msg:"It wasn't ticked today."}; toggleTask(t.id); return {ok:true,msg:'Unticked.'}; }
+    case 'add_todo':{ const sub=ALL_SUBS.includes(a.subcategory)?a.subcategory:'Self-Discipline'; S.todos=S.todos||[]; S.todos.push({id:'d'+Date.now()+Math.random().toString(36).slice(2,6),text:String(a.text||'').slice(0,140),diff:['easy','medium','hard'].includes(a.difficulty)?a.difficulty:'medium',sub,due:a.due||null,done:null,created:d0,via:'muse'}); save(); return {ok:true,msg:'Added.'}; }
+    case 'complete_todo':{ const x=(S.todos||[]).find(y=>y.id===a.todo_id); if(!x) return {ok:false,msg:'That to-do no longer exists.'}; if(x.done) return {ok:true,msg:'Already done.'}; doneTodo(x.id); return {ok:true,msg:'Done.'}; }
+    case 'log_tracker':{ const k=a.tracker; if(!TRACKERS.find(x=>x.id===k)) return {ok:false,msg:'Unknown tracker.'}; const d=a.date||d0; habitSet(k,habitCount(k,d)+Number(a.amount||0),d===d0,d); if(d!==d0) creditLinkedDay('tracker:'+k,d); return {ok:true,msg:k+' now '+habitCount(k,d)+(d===d0?'':' for '+d)+'.'}; }
+    case 'complete_quest_step':{ const q=(S.quests||[]).find(y=>y.id===a.quest_id); if(!q||!q.steps[a.step_index]) return {ok:false,msg:'That quest step no longer exists.'}; if(q.steps[a.step_index].d) return {ok:true,msg:'Already done.'}; toggleStep(q.id,a.step_index); return {ok:true,msg:'Step done.'}; }
+    case 'add_daily_quest':{ if(S.tasks.some(t=>t.name.toLowerCase()===String(a.name).toLowerCase())) return {ok:true,msg:'Already exists.'}; S.tasks.push({id:'t'+Date.now(),name:String(a.name).slice(0,80),diff:['easy','medium','hard'].includes(a.difficulty)?a.difficulty:'medium',primary:ALL_SUBS.includes(a.subcategory)?a.subcategory:'Self-Discipline',secondary:[],essential:false,link:null,streak:0,best:0,last:null}); save(); return {ok:true,msg:'Added.'}; }
+  }
+  return {ok:false,msg:'This version of The System does not know that change. Update the app.'}; }
+let _cloudBusy=null, _cloudT=null;
+async function cloudPost(path,body,key){ const r=await fetch(CLOUD_BASE+'/systemApi'+path,{method:'POST',headers:{'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})},body:JSON.stringify(body||{})}); const j=await r.json().catch(()=>({})); if(!r.ok) throw Object.assign(new Error(j.error||('HTTP '+r.status)),{status:r.status}); return j; }
+function cloudSync(){ if(!cloudOn()) return Promise.resolve(); if(_cloudBusy) return _cloudBusy;
+  _cloudBusy=(async()=>{ try{ for(let round=0;round<3;round++){
+      const results=window._cloudResults||[]; window._cloudResults=[];
+      const j=await cloudPost('/sync',{status:museJSON(),results},S.cloud.dev);
+      S.cloud.at=Date.now(); S.cloud.err='';
+      const cmds=(j.commands||[]).filter(c=>!(window._cloudSeen||(window._cloudSeen={}))[c.id]);
+      if(!cmds.length) break;
+      for(const c of cmds){ window._cloudSeen[c.id]=1; let r; try{ r=applyCloudCommand(c); }catch(e){ r={ok:false,msg:'The app hit an error: '+(e&&e.message||e)}; } window._cloudResults.push({id:c.id,ok:r.ok,msg:r.msg}); sys('Muse',(c.summary||c.type)+(r.ok?'':' (failed: '+r.msg+')')); }
+      save(); render(); }
+    }catch(e){ if(e&&e.status===401){ S.cloud.err='This connection was removed. Connect again in Settings.'; } else S.cloud.err='Offline: will retry.'; window._cloudResults=(window._cloudResults||[]); }
+    finally{ _cloudBusy=null; const el=document.getElementById('cloudBox'); if(el&&el.offsetParent) renderCloud(); } })();
+  return _cloudBusy; }
+function scheduleCloud(){ if(!cloudOn()) return; clearTimeout(_cloudT); _cloudT=setTimeout(()=>cloudSync(),3000); }
+async function cloudConnect(){ try{ sys('Muse','Connecting…'); const j=await cloudPost('/register',{}); S.cloud={dev:j.deviceKey,mcp:j.mcpUrl,api:j.apiUrl,at:0,err:''}; save(); await cloudSync(); sys('Muse','Connected. Now add the connector in Muse.'); renderCloud(); showCloudSetup(); }catch(e){ sys('Muse','Could not connect: '+(e.message||e)+'. Check your internet and try again.'); } }
+function cloudRotate(){ confirmBox('Make a new connector address? The old one stops working, so you will need to update it in Muse.').then(async ok=>{ if(!ok) return; try{ const j=await cloudPost('/rotate',{},S.cloud.dev); S.cloud.mcp=j.mcpUrl; S.cloud.api=j.apiUrl; save(); renderCloud(); showCloudSetup(); }catch(e){ sys('Muse','Could not do that: '+(e.message||e)); } }); }
+function cloudDisconnect(){ confirmBox('Disconnect Muse? Its connector stops working and the copy of your status on the server is deleted. Nothing in the app changes.').then(async ok=>{ if(!ok) return; try{ await cloudPost('/disconnect',{},S.cloud.dev); }catch(e){} S.cloud=null; save(); renderCloud(); sys('Muse','Disconnected.'); }); }
+function cloudPrompt(){ return `Please add a custom connector to my habit app, The System. It is an MCP server at this address (the key is part of the address, so no other sign-in is needed):
+
+${S.cloud.mcp}
+
+Once it's connected:
+1. Call get_status whenever I ask what's left, and at 12:30 and 19:30 every day.
+2. At 19:30, if stillNeeded is above 0, message me the open daily quests, one short line each.
+3. At 12:30, remind me of overdue to-dos and ones due today.
+4. If there's an active emergency quest, tell me what it is and when it expires.
+5. When I tell you I've done something, tick it off or complete it with the matching tool. Add to-dos, quest steps or water when I ask.
+6. If the status freshness says the app hasn't been opened today, remind me to open The System.
+
+Only mark things done when I say I did them. Keep every message under 5 lines.`; }
+function showCloudSetup(){ if(!cloudOn()) return; document.getElementById('modalBody').innerHTML=`<h2>Connect Muse</h2><div style="font-size:14px;line-height:1.5"><b>1.</b> Paste this into a Muse chat. It tells Muse to add the connector and what to do with it.</div><textarea id="cloudPromptTxt" style="min-height:260px;font-size:12px;margin-top:8px" readonly>${esc(cloudPrompt())}</textarea><div style="font-size:13px;line-height:1.5;margin-top:8px"><b>2.</b> If Muse asks for it, the connector address is in the message, and it needs no password.<br><b>Keep this address private:</b> anyone with it can see and change your quests. Settings → <i>New address</i> replaces it.</div><div class="row" style="margin-top:12px;gap:8px"><button class="btn primary" onclick="const t=document.getElementById('cloudPromptTxt');t.select();try{navigator.clipboard.writeText(t.value).then(()=>sys('Copied','Paste it into Muse.'),()=>{document.execCommand('copy');sys('Copied','Paste it into Muse.');});}catch(e){document.execCommand('copy');sys('Copied','Paste it into Muse.');}">Copy</button><button class="btn" onclick="closeModal()">Close</button></div>`; document.getElementById('modal').classList.add('on'); }
+function renderCloud(){ const el=document.getElementById('cloudBox'); if(!el) return;
+  if(!cloudOn()){ el.innerHTML=`<div class="muted" style="font-size:12px;margin-bottom:6px">Lets Muse see your live quests and tick things off, add to-dos and log water for you.</div><button class="btn sm primary" onclick="cloudConnect()">Connect Muse</button>`; return; }
+  const at=S.cloud.at?new Date(S.cloud.at).toTimeString().slice(0,5):'never';
+  el.innerHTML=`<div class="sub"><b>Connected<br><span class="muted" style="font-weight:400;font-size:12px">${S.cloud.err?esc(S.cloud.err):'Last synced '+at}</span></b><span><button class="btn sm" onclick="cloudSync().then(()=>sys('Muse','Synced.'))">Sync now</button></span></div>
+  <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm primary" style="flex:1" onclick="showCloudSetup()">Muse setup</button><button class="btn sm" style="flex:1" onclick="cloudRotate()">New address</button><button class="btn sm" style="flex:1" onclick="cloudDisconnect()">Disconnect</button></div>`; }
 function applySimple(){ document.body.classList.toggle('simple',!!S.simple); const on=document.querySelector('.nav button.on'); if(S.simple&&on&&on.dataset.v==='food') document.querySelector('.nav button[data-v="player"]').click(); }
 function render(){ applySimple(); applyWins(); renderTop(); renderPlayer(); renderQuotes(); renderTodos(); renderNotesDue(); renderSrs(); renderWeekly(); renderMoodCorr(); renderTracks(); renderMood(); renderJournal(); renderFood(); renderBoss(); renderEmergency(); renderBanner(); renderStrip(); renderEvents(); renderQuests(); renderTrackers(); renderSkillTree(); renderGoals(); renderTrain(); renderStats(); renderProgress(); renderAch(); renderLearn(); }
 function renderPlayer(){
@@ -1182,8 +1321,9 @@ function renderStrip(){ const d=today(); const done=S.tasks.filter(t=>t.last===d
 function renderBanner(){ const last=(S.backups||[]).slice(-1)[0]; const days=last?Math.floor((new Date(today()+'T12:00:00')-new Date(last+'T12:00:00'))/864e5):null; const show=(days===null&&dayIndex()>7)||(days!==null&&days>=30);
   document.getElementById('banner').innerHTML=show?`<div class="banner"><span>${days===null?'No backup yet.':'Last backup '+days+' days ago.'} Export one so a lost phone doesn't mean a lost hunter.</span><button class="btn sm" onclick="exportData()">Export</button></div>`:''; }
 function syncQuickLog(){ try{ if(window.Android&&Android.setQuickLog){ Android.setQuickLog(S.quickLog?1:0,habitCount('water'),habitCount('teeth'),habitCount('stairs'),today()); } }catch(e){} }
+function creditLinkedDay(key,d){ S.doneDays=S.doneDays||{}; const ids=new Set(S.doneDays[d]||[]); for(const q of S.tasks){ if(q.link&&q.link.ex===key&&!ids.has(q.id)&&habitCount(key.replace('tracker:',''),d)>=(q.link.target||1)){ ids.add(q.id); sys('Quest credited','"'+q.name+'" counted for '+d+' from your shortcuts.'); } } S.doneDays[d]=[...ids]; }
 function pullQuickLogs(){ try{ if(!(window.Android&&Android.pullQuickLogs)) return; const j=JSON.parse(Android.pullQuickLogs()||'{}'); const t=today(), oldest=addDays(t,-7); const got=[];
-  const apply=(d,o)=>{ if(!d||!o||d>t||d<oldest) return; for(const k of ['water','teeth','stairs']){ const n=+o[k]||0; if(n>0){ habitSet(k,habitCount(k,d)+n,false,d); got.push(n+' '+k+(d===t?'':' ('+d.slice(5)+')')); } } };
+  const apply=(d,o)=>{ if(!d||!o||d>t||d<oldest) return; for(const k of ['water','teeth','stairs']){ const n=+o[k]||0; if(n>0){ habitSet(k,habitCount(k,d)+n,false,d); if(d!==t) creditLinkedDay('tracker:'+k,d); got.push(n+' '+k+(d===t?'':' ('+d.slice(5)+')')); } } };
   apply(j.prev_date,j.prev); apply(j.date,j);
   if(got.length) sys('Shortcuts synced','Added from your shortcuts: '+got.join(', ')); }catch(e){} }
 window.pullQuickLogs=pullQuickLogs;
@@ -1992,7 +2132,7 @@ function renderAch(){
 function renderLearn(){
   const di=Math.max(0,dayIndex()-1); const unread=BOOKS.filter(x=>!S.booksRead[x.t]); const pool=unread.length?unread:BOOKS; const b=pool[di%pool.length]; const bi=BOOKS.indexOf(b);
   document.getElementById('learnBox').innerHTML=`<h2>Daily learning <small>day ${di+1} of the arc</small></h2><h3>${esc(b.t)}</h3><div class="by">${esc(b.a)}</div><p><b>Why read it:</b> ${esc(b.why)}</p><p><b>What you'll take from it:</b></p><ul>${b.pts.map(p=>`<li>${esc(p)}</li>`).join('')}</ul><div class="row" style="margin-top:8px"><span class="muted">Like the look of it?</span>${S.quests.some(q=>q.book===b.t)?'<span class="ok">Added as a quest</span>':`<button class="btn sm" onclick="addBookQuest(${bi})">Add as a reading quest</button>`} ${S.booksRead[b.t]?'<span class="muted">· read</span>':`<button class="btn sm" onclick="markBookRead('${esc(b.t).replace(/'/g,"\\'")}')">Already read it</button>`}</div><p class="muted">Short original summaries, one per day, rotating through ${BOOKS.length} books; ones you mark as read drop out of the rotation.</p>`;
-  document.getElementById('nameIn').value=S.name; document.getElementById('titleIn').innerHTML=S.titles.map(t=>`<option ${t===S.title?'selected':''}>${esc(t)}</option>`).join(''); document.getElementById('thrIn').value=S.threshold||6; document.getElementById('remOn').value=S.reminder.on?'1':'0'; document.getElementById('bfOn').value=S.briefOff?'0':'1'; document.getElementById('swOn').value=S.swipe||'rtl'; document.getElementById('simpleOn').value=S.simple?'1':'0'; renderUpdate(); const csk=document.getElementById('cs-skill'); if(csk&&!csk.options.length) csk.innerHTML=Object.keys(SKILLS).map(k=>`<option>${k}</option>`).join(''); renderCustomSubs();  document.getElementById('remTime').value=S.reminder.time||'21:00'; document.getElementById('pinIn').placeholder=S.pin?'PIN set — enter new, or blank to remove':'4–6 digits, blank to remove';
+  document.getElementById('nameIn').value=S.name; document.getElementById('titleIn').innerHTML=S.titles.map(t=>`<option ${t===S.title?'selected':''}>${esc(t)}</option>`).join(''); document.getElementById('thrIn').value=S.threshold||6; document.getElementById('remOn').value=S.reminder.on?'1':'0'; document.getElementById('bfOn').value=S.briefOff?'0':'1'; document.getElementById('swOn').value=S.swipe||'rtl'; document.getElementById('simpleOn').value=S.simple?'1':'0'; renderUpdate(); renderMuse(); renderCloud(); const csk=document.getElementById('cs-skill'); if(csk&&!csk.options.length) csk.innerHTML=Object.keys(SKILLS).map(k=>`<option>${k}</option>`).join(''); renderCustomSubs();  document.getElementById('remTime').value=S.reminder.time||'21:00'; document.getElementById('pinIn').placeholder=S.pin?'PIN set — enter new, or blank to remove':'4–6 digits, blank to remove';
   document.getElementById('tierSlots').innerHTML='<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">'+AVATAR_TIERS.map((t,i)=>`<div style="text-align:center"><div class="card ${t.rarity}" style="width:100%;height:96px;margin:0 auto" onclick="const f=document.getElementById('avatarFile');f.dataset.tier='${t.id}';f.click()"><div class="pic" style="font-size:22px;${S.avatars[t.id]?`background-image:url(${S.avatars[t.id]})`:''}">${S.avatars[t.id]?'':'+'}</div></div><div class="disp" style="font-size:13px;margin-top:3px">${i+1}. ${t.name}</div><div class="muted" style="font-size:11px">${t.note}</div></div>`).join('')+'</div><p class="muted" style="font-size:12px;margin:8px 0 0">Tap a card to set its image. Empty cards show the previous form.</p>'; document.getElementById('startIn').value=S.start;
 }
 
@@ -2080,8 +2220,8 @@ function resetAll(){ confirmBox('Erase all progress? This cannot be undone.').th
 
 /* ========= NAV / INIT ========= */
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>{ document.querySelectorAll('.nav button').forEach(x=>x.classList.remove('on')); b.classList.add('on'); document.querySelectorAll('.view').forEach(v=>v.classList.remove('on')); document.getElementById('v-'+b.dataset.v).classList.add('on'); window.scrollTo(0,0); });
-initWins(); load(); applyCustomSubs(); if(S._refundMsg){ const m=S._refundMsg; delete S._refundMsg; setTimeout(()=>sys('System correction',m),1200); } pullQuickLogs(); rollover(); setTimeout(()=>checkUpdate(false),1500); setTimeout(()=>{ if(!document.getElementById('lock')) showBriefing(); },400); renderDungeon(); ensureBoss(); planEmergencies(); spawnEmergency(); checkEmergency(); checkAch(); render(); lockScreen(); function dayTick(){ try{ if(S.lastProcessed<today()){ rollover(); ensureBoss(); render(); } planEmergencies(); spawnEmergency(); checkEmergency(); renderEmergency(); }catch(e){} }
-window.onAppResume=()=>{ dayTick(); };
+initWins(); load(); applyCustomSubs(); if(S._refundMsg){ const m=S._refundMsg; delete S._refundMsg; setTimeout(()=>sys('System correction',m),1200); } pullQuickLogs(); if(cloudOn()&&S.lastProcessed<today()){ window._bootSync=true; Promise.race([cloudSync(),new Promise(r=>setTimeout(r,6000))]).finally(()=>{ window._bootSync=false; rollover(); ensureBoss(); render(); }); } else { rollover(); if(cloudOn()) setTimeout(()=>cloudSync(),800); } setTimeout(()=>checkUpdate(false),1500); setTimeout(()=>{ if(!document.getElementById('lock')) showBriefing(); },400); renderDungeon(); ensureBoss(); planEmergencies(); spawnEmergency(); checkEmergency(); checkAch(); render(); lockScreen(); function dayTick(){ try{ if(window.Android&&Android.writeSyncFile) setTimeout(()=>syncMuse(false),1500); if(cloudOn()) cloudSync(); if(S.lastProcessed<today()&&!window._bootSync){ rollover(); ensureBoss(); render(); } planEmergencies(); spawnEmergency(); checkEmergency(); renderEmergency(); }catch(e){} }
+window.onAppResume=()=>{ if(cloudOn()&&S.lastProcessed<today()){ window._bootSync=true; Promise.race([cloudSync(),new Promise(r=>setTimeout(r,6000))]).finally(()=>{ window._bootSync=false; dayTick(); }); } else dayTick(); };
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') dayTick(); });
 setInterval(()=>{ dayTick(); },60000);
 if('serviceWorker' in navigator&&location.protocol.startsWith('http')){ navigator.serviceWorker.register('sw.js').catch(()=>{}); } if(window.Android&&Android.requestSteps){ setTimeout(()=>Android.requestSteps(),800); }

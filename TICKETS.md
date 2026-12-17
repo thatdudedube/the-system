@@ -2,10 +2,6 @@
 
 Format: **#N Title** · why · steps · acceptance criteria. Done tickets move to the bottom.
 
-**#01 Cloud backup** · one phone = one copy of everything.
-Steps: 1) wrapper bridge `saveToDrive(json)` via Android share/Storage Access Framework; 2) weekly auto-export on first open after Sunday; 3) banner shows last cloud backup date.
-Accept: a backup file appears in Drive weekly without taps; restore from it works via Import.
-
 **#02 Split lessons out of index.html** · file is ~1 MB; lessons are 300 KB of it.
 Steps: 1) move `TRACKS` to `lessons.json`; 2) fetch on first use, cache; 3) APK bundles it in assets.
 Accept: app opens faster; lessons still work offline in the APK and PWA.
@@ -34,6 +30,7 @@ Accept: review card shows average sleep and flags weeks under 7 h.
 Accept: modules bundled at build; lessons/images as separate assets; only the visible tab re-renders; schemaVersion migrations; delegated event handling.
 
 ## Done
+- Muse link: live status file + daily backup in Google Drive (12-17) — covers #01 cloud backup
 - Daily quests, trackers, skill tree, finite quests, projects (10-05)
 - Train log, saved workouts, dungeon gates, 50+ exercises with descriptions (10-05 → 10-08)
 - Boss, emergency quests, reward boxes, titles, shadow army (10-06)
@@ -44,3 +41,4 @@ Accept: modules bundled at build; lessons/images as separate assets; only the vi
 - Day-judgement bug fixed + refund; random-time emergency quests with notifications (10-28)
 - Update-available banner; simple mode; HP-tiered XP (10-23)
 - Repo docs; UX audit fixes (touch targets, back button, keypads); morning mobility; to-do list (10-11 → 10-13)
+- 2026-12-17 — Muse live connection (two-way MCP server in the Ribbon Firebase project; app applies Muse's ticks, to-dos, water and quest steps).

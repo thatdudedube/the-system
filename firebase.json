@@ -1,0 +1,3 @@
+{
+  "functions": [{ "source": "functions", "codebase": "system", "runtime": "nodejs22", "ignore": ["node_modules", ".git", "*.log"] }]
+}
