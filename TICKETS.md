@@ -43,3 +43,4 @@ Accept: modules bundled at build; lessons/images as separate assets; only the vi
 - Repo docs; UX audit fixes (touch targets, back button, keypads); morning mobility; to-do list (10-11 → 10-13)
 - 2026-12-17 — Muse live connection (two-way MCP server in its own Firebase project the-system-8dcbf; app applies Muse's ticks, to-dos, water and quest steps).
 - 2026-12-17 — Muse full control (workouts, food, quests, to-dos, saved workouts, goals, custom exercises, safe settings; skill and difficulty inference) and its own Firebase project.
+- 2026-12-17 — Background sync every ~30 min (Muse works without opening the app); server shows a fresh day when the last sync was yesterday.

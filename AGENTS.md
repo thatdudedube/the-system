@@ -53,3 +53,4 @@
 1. Upload `index.html` to repo root (same name replaces).
 2. If the wrapper changed, upload `build-apk.yml` into `.github/workflows`.
 3. Actions → green (~3 min) → Releases → newest → install over the top.
+- Background mode (`BG`, index.html?bg=1, run by BgSync.java): keep it free of UI and of Android-bridge calls that schedule alarms; anything visual must be queued for the open app (see `S.pendingLU`). `save()` refuses to overwrite a newer save from the other copy (`staleCopy()`).
