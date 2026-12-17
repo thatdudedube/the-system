@@ -257,6 +257,28 @@ const CLOCK = `if(!window.__real){ window.__real=today; window.__day=__real(); t
     eq(r.settings, '5/2200/140/20:30/Dube'); ok(r.rxGone && r.mgGone && r.stGoals && r.rowSet, 'deletes/status'); eq(r.stSet, 5);
     eq(A.errors.length, 0, A.errors.join(' | '));
   });
+  await test('Muse undo reverses each kind of change exactly; briefing XP; sync health', async () => {
+    const r = await A.run(`(async()=>{
+      let queue=[]; const sent=[]; window.fetch=async(url,opt)=>{ sent.push(JSON.parse(opt.body||'{}')); const out=queue; queue=[]; return {ok:true,status:200,json:async()=>({commands:out})}; };
+      S.cloud=S.cloud||{dev:'sys_DEVICE',mcp:'m',api:'a',at:0,err:''}; S.museUndo=[];
+      const snap=()=>JSON.stringify({tasks:S.tasks.map(t=>[t.id,t.last,t.streak,t.diff,t.name]),todos:S.todos.map(t=>[t.id,t.text,t.done]),sets:S.sets.length,food:(S.food[today()]||[]).length,water:habitCount('water'),log:S.log.length,thr:S.threshold,goals:(S.manualGoals||[]).length,ex:S.customEx.length});
+      const t=S.tasks.find(x=>x.last!==today()&&!x.link); const before=snap(); const y=addDays(today(),-1);
+      const cmds=[{id:'u1',type:'tick_quest',args:{task_id:t.id,date:today()},summary:'Tick'},{id:'u2',type:'tick_quest',args:{task_id:t.id,date:y},summary:'Tick y'},
+        {id:'u3',type:'log_workout',args:{ex:'badminton',variant:'Casual rally',amount:90,date:today()},summary:'W'},{id:'u4',type:'log_food',args:{name:'Toast',meal:'Breakfast',qty:1,n:{kcal:200},date:today()},summary:'F'},
+        {id:'u5',type:'log_tracker',args:{tracker:'water',amount:3,date:today()},summary:'Water'},{id:'u6',type:'add_todo',args:{text:'Undo me',difficulty:'easy',subcategory:'Focus'},summary:'T'},
+        {id:'u7',type:'edit_daily_quest',args:{task_id:S.tasks[1].id,name:'Renamed',difficulty:'hard'},summary:'E'},{id:'u8',type:'update_settings',args:{pass_mark:2},summary:'S'},
+        {id:'u9',type:'add_goal',args:{name:'G',period:'week',target:1,xp:300,subcategory:'Focus',secondary:[]},summary:'G'},{id:'u10',type:'add_exercise',args:{name:'Zumba',unit:'minutes',xp:1,subcategory:'Fitness',secondary:[],variants:{Standard:1}},summary:'X'}];
+      queue=cmds.slice(); await cloudSync(); const mid=snap(); const undoable=museJSON().undoable.length;
+      queue=cmds.slice().reverse().map((c,i)=>({id:'z'+i,type:'undo_change',args:{change_id:c.id},summary:'undo'})); await cloudSync();
+      const res=sent[sent.length-1].results; const after=snap();
+      S.lastBrief=null; const lb=S.log.length; queue=[{id:'brief1',type:'accept_briefing',args:{},summary:'Brief'}]; await cloudSync(); const brief=[S.lastBrief===today(), S.log.length===lb+1];
+      const st=museJSON();
+      return { same:after===before, changed:mid!==before, undoable, fails:res.filter(x=>!x.ok).map(x=>x.id+':'+x.msg).join(' | '), brief, hasQuote:!!(st.briefing&&st.briefing.quote&&st.briefing.quote.text), mission:st.briefing.mission.length>0, sync:!!st.sync.appLast, diff:after===before?'':before+' || '+after };
+    })()`);
+    ok(r.changed, 'commands did nothing'); eq(r.undoable, 10); eq(r.fails, ''); ok(r.same, 'undo did not restore: ' + r.diff);
+    ok(r.brief[0] && r.brief[1], 'briefing XP'); ok(r.hasQuote && r.mission, 'briefing content'); ok(r.sync, 'sync health');
+    eq(A.errors.length, 0, A.errors.join(' | '));
+  });
   await test("Muse ticks for yesterday count before the overnight judgement", async () => {
     const F0 = await boot(); const st = F0.run(`(()=>{ const s=JSON.parse(JSON.stringify(S)); s.cloud={dev:'sys_DEV2',mcp:'m',api:'a',at:0,err:''}; s.lastProcessed=addDays(today(),-1);
       s.tasks.forEach(t=>{ if(t.last===addDays(today(),-1)||t.last===today()) t.last=addDays(today(),-2); }); delete s.doneDays[addDays(today(),-1)]; delete s.doneDays[today()];

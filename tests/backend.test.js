@@ -181,3 +181,15 @@ test("a status from an earlier day shows today as not started", () => {
   assert.equal(L.freshenStatus(em(-5), today, now).emergency, null, "expired emergency dropped");
   assert.ok(L.freshenStatus(Object.assign(em(120), { date: y }), today, now).emergency, "overnight emergency kept on a stale status");
 });
+
+test("undo, briefing and sync warning", () => {
+  const ST = Object.assign({}, STATUS, { undoable: [{ id: "c9", change: 'Log 90 minutes of Badminton' }, { id: "c8", change: 'Add to-do "Buy milk"' }], briefing: { acceptedToday: false } });
+  assert.equal(L.buildCommand("undo_change", {}, ST, today).args.change_id, "c9", "defaults to the last change");
+  assert.equal(L.buildCommand("undo_change", { change: "milk" }, ST, today).args.change_id, "c8");
+  assert.throws(() => L.buildCommand("undo_change", {}, STATUS, today), /nothing/);
+  assert.ok(L.buildCommand("accept_briefing", {}, ST, today));
+  assert.throws(() => L.buildCommand("accept_briefing", {}, Object.assign({}, ST, { briefing: { acceptedToday: true } }), today), /already/);
+  const now = Date.now();
+  assert.match(L.freshenStatus(STATUS, today, now, now - 3 * 3600e3).syncWarning, /3 hours/);
+  assert.equal(L.freshenStatus(STATUS, today, now, now - 20 * 60e3).syncWarning, undefined);
+});
