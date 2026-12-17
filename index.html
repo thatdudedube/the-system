@@ -628,7 +628,7 @@ function currentAvatar(){ const l=charLevel(S).lvl; const av=S.avatars||{}; let 
 function targetOf(t){ if(!t.link) return 0; const sc=t.link.scale; if(!sc||!sc.stat) return t.link.target; const L=subLevel(S,sc.stat).lvl; const v=sc.base+sc.per*(L-1); const r=sc.per<1?Math.round(v*10)/10:Math.round(v); return Math.min(sc.cap||Infinity,r); }
 function shortName(e){ return e.cat==='Kettlebell'?e.name.replace(/^Kettlebell /,'').replace(/^./,c=>c.toUpperCase()):e.name; }
 function allExercises(){ return EXERCISES.concat(S.customEx||[]); }
-function exById(id){ return allExercises().find(e=>e.id===id); }
+function exById(id){ return allExercises().find(e=>e.id===id)||(S.exArchive||[]).find(e=>e.id===id); }
 const APP_BUILD=0; // replaced with the build number when the APK is built
 const REPO='thatdudedube/the-system';
 const MAXHP = 1000, HP_PENALTY = 100, HP_RESTORE = 50, WEAK_EXIT = 300, HEAL_CAP = 150;
@@ -1207,7 +1207,7 @@ function renderMuse(){ const el=document.getElementById('museBox'); if(!el) retu
   const row=(slot,label,name,extra)=>`<div class="sub"><b>${label}<br><span class="muted" style="font-weight:400;font-size:12px">${name?esc(name)+(extra?' · '+extra:''):'Not linked'}</span></b><span>${name?`<button class="btn sm" onclick="museUnlink('${slot}')">Unlink</button>`:`<button class="btn sm primary" onclick="museLink('${slot}')">Link</button>`}</span></div>`;
   el.innerHTML=(native?row('status','Status file for Muse',st,S.museAt&&st?'updated '+new Date(S.museAt).toTimeString().slice(0,5):'')+row('backup','Daily backup',bk,S.driveBackup&&bk?'last '+S.driveBackup.slice(5):''):'<div class="muted" style="font-size:12px">Drive linking works in the installed app.</div>')+`<div class="row" style="gap:6px;margin-top:8px"><button class="btn sm" style="flex:1" onclick="showMuseSetup()">Muse instructions</button><button class="btn sm" style="flex:1" onclick="sendToMuse()">Send to Muse now</button></div>`; }
 
-/* ---- Muse connection (live, two-way): The System's own small server in the Ribbon Firebase project ----
+/* ---- Muse connection (live, two-way): The System's own small server (Firebase project the-system-8dcbf) ----
    The app pushes its status and collects changes Muse queued; Muse reads status and queues changes through an MCP connector. */
 const CLOUD_BASE='https://europe-west2-the-system-8dcbf.cloudfunctions.net';
 function cloudOn(){ return !!(S.cloud&&S.cloud.dev); }
@@ -1220,18 +1220,30 @@ function museJSON(){ const d=today(), now=new Date(); const need=Math.min(S.thre
     passMark:need, doneToday:S.tasks.filter(t=>t.last===d).length, totalQuests:S.tasks.length, stillNeeded:Math.max(0,need-S.tasks.filter(t=>t.last===d).length), restDay:!!(S.restDays||{})[d],
     hp:S.hp, maxHp:MAXHP, xpMultiplier:st?st.m:1, shields:S.tokens, passStreak:S.passStreak||0, level:charLevel(S).lvl, rank:rankOf(charLevel(S).lvl),
     yesterday:{done:S.tasks.filter(t=>yd.has(t.id)).length, passed:S.tasks.filter(t=>yd.has(t.id)).length>=need},
-    tasks:S.tasks.map(t=>({id:t.id,name:t.name,done:t.last===d,streak:t.streak||0,difficulty:t.diff,progress:t.link?linkTotal(t)+'/'+targetOf(t)+' '+linkUnit(t):undefined})),
-    todos:(S.todos||[]).filter(x=>!x.done).map(x=>({id:x.id,text:x.text,due:x.due||null,overdue:!!(x.due&&x.due<d),difficulty:x.diff})),
+    tasks:S.tasks.map(t=>({id:t.id,name:t.name,done:t.last===d,streak:t.streak||0,difficulty:t.diff,subcategory:t.primary,secondary:t.secondary||[],essential:!!t.essential,progress:t.link?linkTotal(t)+'/'+targetOf(t)+' '+linkUnit(t):undefined})),
+    todos:(S.todos||[]).filter(x=>!x.done).map(x=>({id:x.id,text:x.text,due:x.due||null,overdue:!!(x.due&&x.due<d),difficulty:x.diff,subcategory:x.sub})),
     quests:(S.quests||[]).filter(q=>q.status!=='done').map(q=>({id:q.id,name:q.name,steps:q.steps.map((x,i)=>({i,t:x.t,done:!!x.d}))})),
     trackers:{water:{count:habitCount('water'),target:8,unit:'cups'},teeth:{count:habitCount('teeth'),target:2},stairs:{count:habitCount('stairs'),target:20,unit:'flights'},steps:{count:habitCount('steps'),target:10000}},
     weeklyGoals:goals, daysLeftInWeek:museWeekLeft(), emergency:em,
     boss:(S.boss&&!S.boss.defeated)?{name:S.boss.name,hpLeft:Math.max(0,S.boss.maxHp-bossDamage())}:null,
+    recentSets:(S.sets||[]).filter(x=>x.date>=addDays(d,-2)).slice(-40).map(x=>{ const ex=exById(x.ex); return {id:x.id,date:x.date,exercise:ex?ex.name:x.ex,variant:x.variant,amount:x.amt,unit:ex?ex.unit:'',xp:x.xp}; }),
+    food:[addDays(d,-1),d].flatMap(dd=>foodDay(dd).map(x=>({id:x.id,date:dd,meal:x.meal,name:x.name,qty:x.qty||1,kcal:x.kcal||0}))),
+    foodToday:(()=>{ try{ return {kcal:kcalDay(d),target:kcalAllow(d)}; }catch(e){ return null; } })(),
+    skills:ALL_SUBS.map(n=>({name:n,skill:SUB_SKILL[n],about:(SUB_DESC[n]&&SUB_DESC[n].d)||''})),
+    exercises:allExercises().map(e=>({id:e.id,name:e.name,unit:e.unit,category:e.cat||'Custom',custom:(S.customEx||[]).some(c=>c.id===e.id),xpPerUnit:e.xp,primary:e.primary,variants:Object.keys(e.variants||{}),intensity:e.variants||{}})),
+    goals:museGoals(),
+    settings:(()=>{ let g={}; try{ g=gd().settings.goals; }catch(e){} return {pass_mark:S.threshold||6,calorie_target:S.kcalTarget||1700,nutrient_goals:{protein:g.protein,carbs:g.carbs,fat:g.fat,fibre:g.fibre,sugar:g.sugar,saturates:g.sat,salt:g.salt},reminder_on:!!(S.reminder&&S.reminder.on),reminder_time:(S.reminder&&S.reminder.time)||'21:00',daily_briefing:!S.briefOff,simple_mode:!!S.simple,swipe:S.swipe||'rtl',hunter_name:S.name||''}; })(),
+    workouts:(S.workouts||[]).map(w=>({id:w.id,name:w.name,rounds:w.rounds||1,description:w.desc||'',items:w.items.map(it=>{ const ex=exById(it.ex); return {exercise:ex?ex.name:it.ex,variant:it.variant,amount:it.amt}; })})),
     text:museStatus() }; }
+function museGoals(){ const out=[]; for(const p of ['week','month']){ const k=periodKey(p), f=periodFilter(p);
+    for(const g of AUTO_GOALS){ if(g.period!==p) continue; let prog=0; try{ prog=Math.round(g.prog(f)*10)/10; }catch(e){} out.push({id:g.id,kind:'auto',period:p,name:gName(g),target:gTarget(g),progress:prog,met:!!S.goalsDone[g.id+'|'+k],xp:gXp(g),subcategory:gPrim(g),hidden:gHidden(g)}); }
+    for(const g of (S.manualGoals||[])){ if(g.period!==p) continue; out.push({id:g.id,kind:'manual',period:p,name:g.name,target:g.target,progress:(S.manualCounts||{})[g.id+'|'+k]||0,met:!!S.goalsDone[g.id+'|'+k],xp:g.xp,subcategory:g.primary,secondary:g.secondary||[]}); } }
+  return out; }
 function creditTaskDay(t,d){ S.doneDays=S.doneDays||{}; const ids=new Set(S.doneDays[d]||[]); if(ids.has(t.id)) return false; ids.add(t.id); S.doneDays[d]=[...ids];
   if(!t.link){ const base=DIFF[t.diff].xp*weakMult(); S.log.push({task:t.id,date:d,sub:t.primary,xp:Math.round(base)}); (t.secondary||[]).slice(0,3).forEach(sub=>S.log.push({task:t.id,date:d,sub,xp:Math.round(base*.25)})); recomputeRecap(d); }
   if(d>(t.last||'')){ t.streak=(t.last===prevActiveDay(d))?(t.streak||0)+1:1; t.best=Math.max(t.best||0,t.streak); t.last=d; }
   return true; }
-function applyCloudCommand(c){ const a=c.args||{}, d0=today();
+function applyCloudCommand(c){ const a=c.args||{}, d0=today(); const okSub=x=>ALL_SUBS.includes(x)?x:null, okDiff=x=>['easy','medium','hard'].includes(x)?x:null;
   const task=id=>S.tasks.find(x=>x.id===id);
   switch(c.type){
     case 'tick_quest':{ const t=task(a.task_id); if(!t) return {ok:false,msg:'That daily quest no longer exists.'}; const d=a.date||d0;
@@ -1239,11 +1251,50 @@ function applyCloudCommand(c){ const a=c.args||{}, d0=today();
       if(doneOn(d).has(t.id)) return {ok:true,msg:'Already counted for '+d+'.'};
       const judged=d<S.lastProcessed; creditTaskDay(t,d); save(); return {ok:true,msg:judged?'XP added for '+d+', but that day had already been judged, so HP did not change.':'Counted for '+d+'.'}; }
     case 'untick_quest':{ const t=task(a.task_id); if(!t) return {ok:false,msg:'That daily quest no longer exists.'}; if(t.last!==d0) return {ok:true,msg:"It wasn't ticked today."}; toggleTask(t.id); return {ok:true,msg:'Unticked.'}; }
-    case 'add_todo':{ const sub=ALL_SUBS.includes(a.subcategory)?a.subcategory:'Self-Discipline'; S.todos=S.todos||[]; S.todos.push({id:'d'+Date.now()+Math.random().toString(36).slice(2,6),text:String(a.text||'').slice(0,140),diff:['easy','medium','hard'].includes(a.difficulty)?a.difficulty:'medium',sub,due:a.due||null,done:null,created:d0,via:'muse'}); save(); return {ok:true,msg:'Added.'}; }
+    case 'add_todo':{ const sub=okSub(a.subcategory)||'Self-Discipline'; S.todos=S.todos||[]; S.todos.push({id:'d'+Date.now()+Math.random().toString(36).slice(2,6),text:String(a.text||'').slice(0,140),diff:['easy','medium','hard'].includes(a.difficulty)?a.difficulty:'medium',sub,due:a.due||null,done:null,created:d0,via:'muse'}); save(); return {ok:true,msg:'Added.'}; }
     case 'complete_todo':{ const x=(S.todos||[]).find(y=>y.id===a.todo_id); if(!x) return {ok:false,msg:'That to-do no longer exists.'}; if(x.done) return {ok:true,msg:'Already done.'}; doneTodo(x.id); return {ok:true,msg:'Done.'}; }
     case 'log_tracker':{ const k=a.tracker; if(!TRACKERS.find(x=>x.id===k)) return {ok:false,msg:'Unknown tracker.'}; const d=a.date||d0; habitSet(k,habitCount(k,d)+Number(a.amount||0),d===d0,d); if(d!==d0) creditLinkedDay('tracker:'+k,d); return {ok:true,msg:k+' now '+habitCount(k,d)+(d===d0?'':' for '+d)+'.'}; }
     case 'complete_quest_step':{ const q=(S.quests||[]).find(y=>y.id===a.quest_id); if(!q||!q.steps[a.step_index]) return {ok:false,msg:'That quest step no longer exists.'}; if(q.steps[a.step_index].d) return {ok:true,msg:'Already done.'}; toggleStep(q.id,a.step_index); return {ok:true,msg:'Step done.'}; }
-    case 'add_daily_quest':{ if(S.tasks.some(t=>t.name.toLowerCase()===String(a.name).toLowerCase())) return {ok:true,msg:'Already exists.'}; S.tasks.push({id:'t'+Date.now(),name:String(a.name).slice(0,80),diff:['easy','medium','hard'].includes(a.difficulty)?a.difficulty:'medium',primary:ALL_SUBS.includes(a.subcategory)?a.subcategory:'Self-Discipline',secondary:[],essential:false,link:null,streak:0,best:0,last:null}); save(); return {ok:true,msg:'Added.'}; }
+    case 'add_daily_quest':{ if(S.tasks.some(t=>t.name.toLowerCase()===String(a.name).toLowerCase())) return {ok:true,msg:'Already exists.'}; const prim=okSub(a.subcategory)||'Self-Discipline'; S.tasks.push({id:'t'+Date.now(),name:String(a.name).slice(0,80),diff:okDiff(a.difficulty)||'medium',primary:prim,secondary:(a.secondary||[]).filter(x=>okSub(x)&&x!==prim).slice(0,3),essential:!!a.essential,link:null,streak:0,best:0,last:null}); save(); return {ok:true,msg:'Added.'}; }
+    case 'edit_daily_quest':{ const t=task(a.task_id); if(!t) return {ok:false,msg:'That daily quest no longer exists.'}; if(a.name) t.name=String(a.name).slice(0,80); if(okDiff(a.difficulty)) t.diff=a.difficulty; if(okSub(a.subcategory)) t.primary=a.subcategory; if(Array.isArray(a.secondary)) t.secondary=a.secondary.filter(x=>okSub(x)&&x!==t.primary).slice(0,3); if(a.essential!=null) t.essential=!!a.essential; save(); return {ok:true,msg:'Updated.'}; }
+    case 'delete_daily_quest':{ if(!task(a.task_id)) return {ok:true,msg:'Already gone.'}; S.tasks=S.tasks.filter(x=>x.id!==a.task_id); save(); return {ok:true,msg:'Deleted (past XP kept).'}; }
+    case 'edit_todo':{ const x=(S.todos||[]).find(y=>y.id===a.todo_id); if(!x) return {ok:false,msg:'That to-do no longer exists.'}; if(a.text) x.text=String(a.text).slice(0,140); if('due' in a) x.due=a.due||null; if(okDiff(a.difficulty)) x.diff=a.difficulty; if(okSub(a.subcategory)) x.sub=a.subcategory; save(); return {ok:true,msg:'Updated.'}; }
+    case 'delete_todo':{ if(!(S.todos||[]).some(y=>y.id===a.todo_id)) return {ok:true,msg:'Already gone.'}; S.todos=S.todos.filter(y=>y.id!==a.todo_id); save(); return {ok:true,msg:'Deleted.'}; }
+    case 'add_quest':{ const prim=okSub(a.subcategory)||'Self-Discipline'; const steps=(a.steps||[]).map(x=>String(x).slice(0,160)).filter(Boolean); if(!steps.length) return {ok:false,msg:'No steps.'}; S.quests=S.quests||[]; S.quests.push({id:'q'+Date.now(),name:String(a.name).slice(0,100),main:!!a.main,bonus:Math.max(0,Number(a.bonus)||0),skill:SUB_SKILL[prim],primary:prim,steps:steps.map(t=>({t,d:false})),status:'open'}); save(); return {ok:true,msg:'Added.'}; }
+    case 'log_workout':{ const ex=exById(a.ex); if(!ex) return {ok:false,msg:'That exercise is no longer in the Train list.'}; const amt=Number(a.amount); if(!(amt>0)) return {ok:false,msg:'Amount must be above 0.'}; const d=a.date||d0;
+      const variant=(ex.variants&&a.variant in ex.variants)?a.variant:Object.keys(ex.variants||{})[0]||''; const b=charLevel(S).lvl;
+      let xp; if(d===d0){ xp=logSetDirect(ex,variant,amt); recomputeRecap(d0); }
+      else { xp=Math.round(setXP(ex,variant,amt)*weakMult()); const sid='s'+Date.now()+Math.random().toString(36).slice(2,5); S.sets.push({id:sid,date:d,ex:ex.id,variant:ex.sides?variant+' · '+ex.sides[0]:variant,amt,xp}); S.log.push({task:sid,date:d,sub:ex.primary,xp}); (ex.secondary||[]).slice(0,3).forEach(sub=>S.log.push({task:sid,date:d,sub,xp:Math.round(xp*.25)})); recomputeRecap(d); }
+      try{ checkGoals(); }catch(e){} checkLevels(b,null,null); save(); return {ok:true,msg:amt+' '+ex.unit+' of '+ex.name+(variant?' ('+variant+')':'')+' · +'+xp+' XP'+(d===d0?'':' on '+d)+'.'}; }
+    case 'delete_workout_log':{ if(!(S.sets||[]).some(x=>x.id===a.set_id)) return {ok:true,msg:'Already gone.'}; delSet(a.set_id); return {ok:true,msg:'Removed with its XP.'}; }
+    case 'add_saved_workout':{ const items=(a.items||[]).filter(it=>exById(it.ex)&&Number(it.amt)>0).map(it=>({ex:it.ex,variant:it.variant||'',amt:Number(it.amt)})); if(!items.length) return {ok:false,msg:'None of those exercises exist.'}; S.workouts=S.workouts||[]; S.workouts.push({id:'w'+Date.now(),name:String(a.name).slice(0,80),rounds:Math.max(1,Number(a.rounds)||1),items,desc:String(a.description||'').slice(0,600)}); save(); return {ok:true,msg:'Saved in Train → workouts.'}; }
+    case 'delete_saved_workout':{ if(!(S.workouts||[]).some(w=>w.id===a.workout_id)) return {ok:true,msg:'Already gone.'}; S.workouts=S.workouts.filter(w=>w.id!==a.workout_id); save(); return {ok:true,msg:'Deleted.'}; }
+    case 'log_food':{ const d=a.date||d0; const meal=GD_MEALS.includes(a.meal)?a.meal:(d===d0?gdDefaultMeal():'Snack'); const n=gdClean(a.n||{}); const qty=Math.max(0.05,Number(a.qty)||1); S.food=S.food||{}; S.food[d]=S.food[d]||[];
+      S.food[d].push({id:'f'+Date.now()+Math.random().toString(36).slice(2,6),meal,name:String(a.name).slice(0,120),n,qty,kcal:Math.round(n.kcal*qty),time:d===d0?gdHM():'',via:'muse'});
+      try{ const L=gd().lib; L.recent=[{name:String(a.name),n},...L.recent.filter(r=>r.name!==a.name)].slice(0,40); }catch(e){} gdChanged(d); return {ok:true,msg:'Logged to '+meal+' · '+Math.round(n.kcal*qty)+' kcal · today '+kcalDay(d0)+'/'+kcalAllow(d0)+' kcal.'}; }
+    case 'add_goal':{ const prim=okSub(a.subcategory)||'Self-Discipline'; S.manualGoals=S.manualGoals||[]; S.manualGoals.push({id:'g'+Date.now(),name:String(a.name).slice(0,80),period:a.period==='month'?'month':'week',target:Math.max(1,Number(a.target)||1),xp:Math.max(0,Number(a.xp)||0),primary:prim,secondary:(a.secondary||[]).filter(x=>okSub(x)&&x!==prim).slice(0,3)}); save(); return {ok:true,msg:'Added to Goals.'}; }
+    case 'edit_goal':{ const m=(S.manualGoals||[]).find(g=>g.id===a.goal_id), au=AUTO_GOALS.find(g=>g.id===a.goal_id); if(!m&&!au) return {ok:false,msg:'That goal no longer exists.'};
+      if(m){ if(a.name) m.name=String(a.name).slice(0,80); if(a.target>0) m.target=Number(a.target); if(a.xp>=0) m.xp=Number(a.xp); if(okSub(a.subcategory)) m.primary=a.subcategory; if(Array.isArray(a.secondary)) m.secondary=a.secondary.filter(x=>okSub(x)&&x!==m.primary).slice(0,3); }
+      else { S.goalOv=S.goalOv||{}; const o=S.goalOv[au.id]=S.goalOv[au.id]||{}; if(a.name) o.name=String(a.name).slice(0,80); if(a.target>0) o.target=Number(a.target); if(a.xp>=0) o.xp=Number(a.xp); if(okSub(a.subcategory)) o.primary=a.subcategory; if(Array.isArray(a.secondary)) o.secondary=a.secondary.filter(okSub).slice(0,3); if(a.hidden!=null) o.hidden=!!a.hidden||undefined; }
+      try{ checkGoals(); }catch(e){} save(); return {ok:true,msg:'Updated.'}; }
+    case 'delete_goal':{ if((S.manualGoals||[]).some(g=>g.id===a.goal_id)){ S.manualGoals=S.manualGoals.filter(g=>g.id!==a.goal_id); save(); return {ok:true,msg:'Deleted.'}; }
+      if(AUTO_GOALS.some(g=>g.id===a.goal_id)){ S.goalOv=S.goalOv||{}; S.goalOv[a.goal_id]=Object.assign(S.goalOv[a.goal_id]||{},{hidden:true}); save(); return {ok:true,msg:'Hidden (built-in goals can be shown again).'}; }
+      return {ok:true,msg:'Already gone.'}; }
+    case 'log_goal_progress':{ const g=(S.manualGoals||[]).find(x=>x.id===a.goal_id); if(!g) return {ok:false,msg:'That goal no longer exists.'}; manualAdd(g.id,Number(a.amount)||1); return {ok:true,msg:g.name+': '+((S.manualCounts||{})[g.id+'|'+periodKey(g.period)]||0)+'/'+g.target+'.'}; }
+    case 'add_exercise':{ if(allExercises().some(e=>e.name.toLowerCase()===String(a.name).toLowerCase())) return {ok:true,msg:'Already in the Train list.'}; const prim=okSub(a.subcategory)||'Fitness'; S.customEx=S.customEx||[];
+      S.customEx.push({id:'x'+Date.now(),name:String(a.name).slice(0,60),unit:['reps','seconds','minutes','km','metres'].includes(a.unit)?a.unit:'reps',xp:Math.max(0.01,Number(a.xp)||.5),primary:prim,secondary:(a.secondary||[]).filter(x=>okSub(x)&&x!==prim).slice(0,3),variants:(a.variants&&typeof a.variants==='object'&&Object.keys(a.variants).length)?a.variants:{'Standard':1}}); save(); return {ok:true,msg:'Added to Train → Custom.'}; }
+    case 'delete_exercise':{ if(!(S.customEx||[]).some(e=>e.id===a.ex)) return {ok:true,msg:'Already gone (or not a custom exercise).'}; const gone=S.customEx.find(e=>e.id===a.ex); S.exArchive=(S.exArchive||[]).filter(e=>e.id!==a.ex).concat([gone]); S.customEx=S.customEx.filter(e=>e.id!==a.ex); save(); return {ok:true,msg:'Removed from the Train list (past logs kept).'}; }
+    case 'update_settings':{ const done=[];
+      if(a.pass_mark>0){ S.threshold=Math.max(1,Math.round(a.pass_mark)); done.push('pass mark '+S.threshold); }
+      try{ const G=gd(), gl=G.settings.goals; if(a.calorie_target>0){ S.kcalTarget=Math.round(a.calorie_target); gl.kcal=S.kcalTarget; done.push('calories '+S.kcalTarget); }
+        for(const [k,key] of [['protein','protein'],['carbs','carbs'],['fat','fat'],['fibre','fibre'],['sugar','sugar'],['saturates','sat'],['salt','salt']]){ if(a[k+'_goal']!=null){ gl[key]=key==='salt'?r1(a[k+'_goal']):Math.round(a[k+'_goal']); done.push(k+' '+gl[key]+'g'); } } }catch(e){}
+      if(a.reminder_on!=null||a.reminder_time){ S.reminder=S.reminder||{on:false,time:'21:00'}; if(a.reminder_on!=null) S.reminder.on=!!a.reminder_on; if(a.reminder_time) S.reminder.time=a.reminder_time; try{ syncReminder(); }catch(e){} done.push('reminder '+(S.reminder.on?'on '+S.reminder.time:'off')); }
+      if(a.daily_briefing!=null){ S.briefOff=!a.daily_briefing; done.push('briefing '+(a.daily_briefing?'on':'off')); }
+      if(a.simple_mode!=null){ S.simple=!!a.simple_mode; try{ applySimple(); }catch(e){} done.push('simple mode '+(S.simple?'on':'off')); }
+      if(a.swipe){ S.swipe=a.swipe; done.push('swipe '+a.swipe); }
+      if(a.hunter_name){ S.name=String(a.hunter_name).slice(0,30); done.push('name '+S.name); }
+      save(); return {ok:true,msg:done.length?'Changed: '+done.join(', ')+'.':'Nothing to change.'}; }
+    case 'delete_food':{ const d=a.date||d0; if(!(S.food[d]||[]).some(x=>x.id===a.food_id)) return {ok:true,msg:'Already gone.'}; S.food[d]=S.food[d].filter(x=>x.id!==a.food_id); gdChanged(d); return {ok:true,msg:'Removed.'}; }
   }
   return {ok:false,msg:'This version of The System does not know that change. Update the app.'}; }
 let _cloudBusy=null, _cloudT=null;
