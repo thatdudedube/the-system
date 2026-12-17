@@ -110,3 +110,61 @@ test("logic: past-day ticks allowed for two days only; future refused", () => {
   assert.throws(() => L.buildCommand("tick_quest", { quest: "bed", date: fut }, STATUS, today), /future/);
   assert.throws(() => L.buildCommand("tick_quest", { quest: "a" }, STATUS, today), /more than one/);
 });
+
+test("full control: validation of every new action against the app's status", () => {
+  const ST = Object.assign({}, STATUS, {
+    skills: [{ name: "Fitness" }, { name: "Focus" }, { name: "Knowledge" }, { name: "Self-Discipline" }, { name: "Nutrition" }, { name: "Energy" }],
+    exercises: [{ id: "badminton", name: "Badminton", unit: "minutes", variants: ["Casual rally", "Training drills", "Competitive match", "Tournament"] }, { id: "pushups", name: "Push-ups", unit: "reps", variants: ["Standard", "Diamond (close / triangle)"] }],
+    workouts: [{ id: "w2", name: "50-rep kettlebell circuit" }], recentSets: [{ id: "s1", date: today, exercise: "Badminton", amount: 60, unit: "minutes" }],
+    food: [{ id: "f1", date: today, meal: "Lunch", name: "Chicken wrap", kcal: 450 }] });
+  const b = (t, a) => L.buildCommand(t, a, ST, today);
+  assert.deepEqual(b("log_workout", { exercise: "badminton", amount: 90, variant: "drills" }).args, { ex: "badminton", variant: "Training drills", amount: 90, date: today });
+  assert.throws(() => b("log_workout", { exercise: "curling", amount: 5 }), /No exercise/);
+  assert.equal(b("add_daily_quest", { name: "Read 10 pages", subcategory: "knowledge", secondary: ["focus", "Energy"], difficulty: "easy" }).args.subcategory, "Knowledge");
+  assert.throws(() => b("add_daily_quest", { name: "Make your bed" }), /already/);
+  assert.deepEqual(b("edit_daily_quest", { quest: "read", difficulty: "hard" }).args, { task_id: "t2", difficulty: "hard" });
+  assert.equal(b("delete_daily_quest", { quest: "make your bed" }).args.task_id, "t1");
+  assert.deepEqual(b("edit_todo", { todo: "bank", due: "none" }).args, { todo_id: "d1", due: null });
+  assert.equal(b("delete_todo", { todo: "call the bank" }).args.todo_id, "d1");
+  assert.equal(b("add_quest", { name: "Sort the garage", steps: ["Empty it", "Bin rubbish"], subcategory: "Self-Discipline" }).args.steps.length, 2);
+  assert.equal(b("add_saved_workout", { name: "Push day", rounds: 3, items: [{ exercise: "push-ups", amount: 15, variant: "diamond" }] }).args.items[0].variant, "Diamond (close / triangle)");
+  assert.equal(b("delete_saved_workout", { workout: "kettlebell" }).args.workout_id, "w2");
+  const f = b("log_food", { name: "Banana", meal: "snack", kcal: 105, protein: 1.3, saturates: 0.1 }); assert.equal(f.args.meal, "Snack"); assert.equal(f.args.n.sat, 0.1);
+  assert.throws(() => b("log_food", { name: "Mystery" }), /calories/);
+  assert.equal(b("delete_food", { entry: "f1" }).args.food_id, "f1");
+  assert.equal(b("delete_workout_log", { entry: "s1" }).args.set_id, "s1");
+});
+
+test("MCP: get_status leaves out the catalogue; get_catalog returns it", async () => {
+  const f = load();
+  const { deviceKey, museKey } = (await http(f.systemApi, { method: "POST", path: "/register" })).body;
+  await http(f.systemApi, { method: "POST", path: "/sync", headers: { authorization: "Bearer " + deviceKey }, body: { status: Object.assign({}, STATUS, { skills: [{ name: "Fitness" }], exercises: [{ id: "badminton", name: "Badminton" }], workouts: [] }) } });
+  const st = await rpc(f.systemMcp, museKey, "tools/call", { name: "get_status", arguments: {} });
+  assert.equal(st.body.result.structuredContent.exercises, undefined);
+  const cat = await rpc(f.systemMcp, museKey, "tools/call", { name: "get_catalog", arguments: {} });
+  assert.equal(cat.body.result.structuredContent.exercises[0].name, "Badminton");
+  const lw = await rpc(f.systemMcp, museKey, "tools/call", { name: "log_workout", arguments: { exercise: "badminton", amount: 60 } });
+  assert.equal(lw.body.result.isError, false);
+  const k = await http(f.systemMcp, { method: "POST", path: "/", headers: { "x-api-key": museKey }, body: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
+  assert.equal(k.status, 200, "key accepted as X-API-Key header");
+});
+
+test("goals, custom exercises and settings: validation", () => {
+  const ST = Object.assign({}, STATUS, { skills: [{ name: "Fitness" }, { name: "Logic" }, { name: "Self-Discipline" }],
+    goals: [{ id: "w_bad", kind: "auto", period: "week", name: "Badminton 2 sessions" }, { id: "g3", kind: "manual", period: "month", name: "Review finances" }],
+    exercises: [{ id: "badminton", name: "Badminton", unit: "minutes" }, { id: "x1", name: "Skipping", unit: "minutes", custom: true }] });
+  const b = (t, a) => L.buildCommand(t, a, ST, today);
+  assert.equal(b("add_goal", { name: "Meal prep Sundays", period: "week", target: 1, subcategory: "self-discipline" }).args.xp, 300);
+  assert.throws(() => b("add_goal", { name: "x", period: "year" }), /week or month/);
+  assert.deepEqual(b("edit_goal", { goal: "badminton", target: 3 }).args, { goal_id: "w_bad", target: 3 });
+  assert.match(b("delete_goal", { goal: "badminton" }).summary, /Hide/);
+  assert.equal(b("log_goal_progress", { goal: "finances" }).args.amount, 1);
+  assert.throws(() => b("log_goal_progress", { goal: "badminton" }), /manual goal/);
+  assert.equal(b("add_exercise", { name: "Rowing", unit: "minutes", xp_per_unit: 1.2, variants: { Easy: 1, Hard: 1.5 } }).args.variants.Hard, 1.5);
+  assert.throws(() => b("add_exercise", { name: "Badminton", unit: "minutes", xp_per_unit: 1 }), /already/);
+  assert.equal(b("delete_exercise", { exercise: "skipping" }).args.ex, "x1");
+  assert.throws(() => b("delete_exercise", { exercise: "badminton" }), /custom exercise/);
+  assert.deepEqual(b("update_settings", { pass_mark: 2, calorie_target: 2200, reminder_time: "20:30", swipe: "off", protein_goal: 140 }).args, { pass_mark: 2, calorie_target: 2200, protein_goal: 140, reminder_time: "20:30", swipe: "off" });
+  assert.throws(() => b("update_settings", { pass_mark: 50 }), /Pass mark/);
+  assert.throws(() => b("update_settings", {}), /which setting/);
+});

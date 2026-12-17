@@ -182,6 +182,69 @@ const CLOCK = `if(!window.__real){ window.__real=today; window.__day=__real(); t
     eq(r.leak, false, 'device key in backup'); ok(r.noKeyInStatus, 'key in status'); ok(r.textOk, 'status text missing');
     eq(A.errors.length, 0, A.errors.join(' | '));
   });
+  await test('Muse full control: workouts, food, quests, to-dos and saved workouts apply like the app', async () => {
+    const r = await A.run(`(async()=>{
+      let queue=[]; const sent=[];
+      window.fetch=async(url,opt)=>{ const b=JSON.parse(opt.body||'{}'); sent.push(b); const out=queue; queue=[]; return {ok:true,status:200,json:async()=>({commands:out})}; };
+      S.cloud=S.cloud||{dev:'sys_DEVICE',mcp:'m',api:'a',at:0,err:''};
+      const st=museJSON(); const y=addDays(today(),-1);
+      const xp0=S.log.length, sets0=S.sets.length, tasks0=S.tasks.length, w0=(S.workouts||[]).length;
+      const t=S.tasks[0]; const td={id:'dX',text:'Old text',diff:'easy',sub:'Focus',due:null,done:null}; S.todos.push(td); const td2={id:'dY',text:'Bin me',diff:'easy',sub:'Focus',due:null,done:null}; S.todos.push(td2);
+      queue=[{id:'a1',type:'log_workout',args:{ex:'badminton',variant:'Training drills',amount:90,date:today()}},
+             {id:'a2',type:'log_workout',args:{ex:'badminton',variant:'Casual rally',amount:30,date:y}},
+             {id:'a3',type:'log_food',args:{name:'Chicken wrap (1 large)',meal:'Lunch',qty:1,n:{kcal:450,protein:30,fibre:4},date:today()}},
+             {id:'a4',type:'add_daily_quest',args:{name:'Read 10 pages',difficulty:'easy',subcategory:'Knowledge',secondary:['Focus','Nope'],essential:false}},
+             {id:'a5',type:'edit_daily_quest',args:{task_id:t.id,difficulty:'hard',subcategory:'Grit'}},
+             {id:'a6',type:'edit_todo',args:{todo_id:'dX',text:'New text',due:'2027-01-05',difficulty:'medium'}},
+             {id:'a7',type:'delete_todo',args:{todo_id:'dY'}},
+             {id:'a8',type:'add_quest',args:{name:'Sort the garage',steps:['Empty it','Bin rubbish'],subcategory:'Self-Discipline',main:false,bonus:200}},
+             {id:'a9',type:'add_saved_workout',args:{name:'Push day',rounds:3,items:[{ex:'pushups',variant:'Standard',amt:15}],description:'3 rounds of 15'}}];
+      await cloudSync();
+      const res=sent[sent.length-1].results;
+      const food=foodDay(today()).find(x=>x.name==='Chicken wrap (1 large)');
+      const newT=S.tasks.find(x=>x.name==='Read 10 pages');
+      const set1=S.sets.find(x=>x.ex==='badminton'&&x.amt===90), set2=S.sets.find(x=>x.ex==='badminton'&&x.date===y&&x.amt===30);
+      // then delete things
+      queue=[{id:'b1',type:'delete_food',args:{food_id:food.id,date:today()}},{id:'b2',type:'delete_workout_log',args:{set_id:set2.id}},{id:'b3',type:'delete_daily_quest',args:{task_id:newT.id}},{id:'b4',type:'delete_saved_workout',args:{workout_id:S.workouts.find(w=>w.name==='Push day').id}}];
+      await cloudSync();
+      const res2=sent[sent.length-1].results;
+      return { res:res.map(x=>x.id+':'+x.ok).join(','), res2:res2.map(x=>x.id+':'+x.ok).join(','), msgs:res.map(x=>x.msg).join(' | '),
+        set1:!!set1&&set1.variant, set2Date:set2&&set2.date, xp:S.log.length>xp0, foodKcal:food&&food.kcal, newT:newT&&[newT.diff,newT.primary,newT.secondary.join('+')].join('/'),
+        edited:[t.diff,t.primary].join('/'), todo:[td.text,td.due,td.diff].join('/'), todo2:S.todos.some(x=>x.id==='dY'),
+        quest:(S.quests.find(q=>q.name==='Sort the garage')||{}).steps, workout:!!(S.workouts||[]).find(w=>w.name==='Push day'),
+        foodGone:!foodDay(today()).some(x=>x.name==='Chicken wrap (1 large)'), set2Gone:!S.sets.some(x=>x.id===set2.id), taskGone:!S.tasks.some(x=>x.name==='Read 10 pages'),
+        cat:[st.skills.length>20, st.exercises.some(e=>e.id==='badminton'&&e.variants.includes('Training drills')), Array.isArray(st.workouts), Array.isArray(st.food), Array.isArray(st.recentSets)].join(','),
+        bad:sessionsIn('badminton',d=>d>=y) };
+    })()`);
+    eq(r.res, 'a1:true,a2:true,a3:true,a4:true,a5:true,a6:true,a7:true,a8:true,a9:true', r.msgs);
+    eq(r.res2, 'b1:true,b2:true,b3:true,b4:true');
+    eq(r.set1, 'Training drills'); ok(r.xp, 'no XP'); eq(r.foodKcal, 450); eq(r.newT, 'easy/Knowledge/Focus'); eq(r.edited, 'hard/Grit');
+    eq(r.todo, 'New text/2027-01-05/medium'); eq(r.todo2, false); ok(r.quest && r.quest.length === 2, 'quest'); 
+    ok(r.foodGone && r.set2Gone && r.taskGone, 'deletes'); eq(r.cat, 'true,true,true,true,true'); ok(r.bad >= 1, 'badminton session not counted');
+    eq(A.errors.length, 0, A.errors.join(' | '));
+  });
+  await test('Muse: goals, custom exercises and settings apply like the app', async () => {
+    const r = await A.run(`(async()=>{
+      let queue=[]; const sent=[]; window.fetch=async(url,opt)=>{ sent.push(JSON.parse(opt.body||'{}')); const out=queue; queue=[]; return {ok:true,status:200,json:async()=>({commands:out})}; };
+      S.cloud=S.cloud||{dev:'sys_DEVICE',mcp:'m',api:'a',at:0,err:''};
+      queue=[{id:'g1',type:'add_goal',args:{name:'Meal prep',period:'week',target:2,xp:300,subcategory:'Nutrition',secondary:[]}},
+             {id:'g2',type:'edit_goal',args:{goal_id:'w_bad',target:3}},
+             {id:'g4',type:'add_exercise',args:{name:'Rowing',unit:'minutes',xp:1.2,subcategory:'Fitness',secondary:['Energy'],variants:{Easy:1,Hard:1.5}}},
+             {id:'g5',type:'update_settings',args:{pass_mark:5,calorie_target:2200,protein_goal:140,reminder_on:true,reminder_time:'20:30',hunter_name:'Dube'}}];
+      await cloudSync(); const r1=sent[sent.length-1].results;
+      const mg=S.manualGoals.find(g=>g.name==='Meal prep'); const rx=S.customEx.find(e=>e.name==='Rowing');
+      queue=[{id:'g3',type:'log_goal_progress',args:{goal_id:mg.id,amount:1}},{id:'g6',type:'log_workout',args:{ex:rx.id,variant:'Hard',amount:20,date:today()}},{id:'g7',type:'delete_goal',args:{goal_id:'w_bad'}},{id:'g8',type:'delete_exercise',args:{ex:rx.id}},{id:'g9',type:'delete_goal',args:{goal_id:mg.id}}];
+      await cloudSync(); const r2=sent[sent.length-1].results; const st=museJSON();
+      return { r1:r1.map(x=>x.id+':'+x.ok).join(','), r2:r2.map(x=>x.id+':'+x.ok+':'+x.msg).join(' | '),
+        mg:mg&&[mg.period,mg.target,mg.primary].join('/'), ov:JSON.stringify(S.goalOv.w_bad), rx:rx&&[rx.unit,rx.xp,rx.variants.Hard].join('/'),
+        settings:[S.threshold,S.kcalTarget,gd().settings.goals.protein,S.reminder.time,S.name].join('/'), rxGone:!S.customEx.some(e=>e.name==='Rowing'), mgGone:!S.manualGoals.some(g=>g.name==='Meal prep'),
+        stGoals:st.goals.some(g=>g.id==='w_bad'&&g.hidden), stSet:st.settings.pass_mark, rowSet:S.sets.some(x=>x.ex===rx.id) };
+    })()`);
+    eq(r.r1, 'g1:true,g2:true,g4:true,g5:true'); ok(/g3:true:Meal prep: 1\/2/.test(r.r2), r.r2); ok(/g6:true/.test(r.r2) && /g7:true/.test(r.r2) && /g8:true/.test(r.r2) && /g9:true/.test(r.r2), r.r2);
+    eq(r.mg, 'week/2/Nutrition'); ok(/"target":3/.test(r.ov) && /"hidden":true/.test(r.ov), r.ov); eq(r.rx, 'minutes/1.2/1.5');
+    eq(r.settings, '5/2200/140/20:30/Dube'); ok(r.rxGone && r.mgGone && r.stGoals && r.rowSet, 'deletes/status'); eq(r.stSet, 5);
+    eq(A.errors.length, 0, A.errors.join(' | '));
+  });
   await test("Muse ticks for yesterday count before the overnight judgement", async () => {
     const F0 = await boot(); const st = F0.run(`(()=>{ const s=JSON.parse(JSON.stringify(S)); s.cloud={dev:'sys_DEV2',mcp:'m',api:'a',at:0,err:''}; s.lastProcessed=addDays(today(),-1);
       s.tasks.forEach(t=>{ if(t.last===addDays(today(),-1)||t.last===today()) t.last=addDays(today(),-2); }); delete s.doneDays[addDays(today(),-1)]; delete s.doneDays[today()];
