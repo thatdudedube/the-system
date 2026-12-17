@@ -51,7 +51,8 @@ const DIFFS = ["easy", "medium", "hard"];
 const TYPES = ["tick_quest", "untick_quest", "add_todo", "complete_todo", "log_tracker", "complete_quest_step", "add_daily_quest",
   "edit_daily_quest", "delete_daily_quest", "edit_todo", "delete_todo", "add_quest", "log_workout", "delete_workout_log",
   "add_saved_workout", "delete_saved_workout", "log_food", "delete_food",
-  "add_goal", "edit_goal", "delete_goal", "log_goal_progress", "add_exercise", "delete_exercise", "update_settings"];
+  "add_goal", "edit_goal", "delete_goal", "log_goal_progress", "add_exercise", "delete_exercise", "update_settings",
+  "undo_change", "accept_briefing"];
 const UNITS = ["reps", "seconds", "minutes", "km", "metres"];
 const MEALS = ["Breakfast", "Lunch", "Dinner", "Snack"];
 const NUTS = { kcal: 5000, protein: 300, carbs: 600, fat: 300, fibre: 150, sugar: 400, saturates: 150, salt: 50 };
@@ -189,6 +190,11 @@ function buildCommand(type, a, status, today) {
       if (a.hunter_name != null) { const n = clean(a.hunter_name, 30); if (!n) fail("Name is empty."); ch.hunter_name = n; }
       if (!Object.keys(ch).length) fail("Say which setting to change.");
       return { args: ch, summary: "Change settings: " + Object.entries(ch).map(([k, v]) => `${k} → ${v}`).join(", ") }; }
+    case "undo_change": { const list = st.undoable || []; if (!list.length) fail("There's nothing of yours that can be undone right now (or the app hasn't synced since).");
+      const q = clean(a.change == null ? "last" : a.change, 200); const u = /^(last|latest|previous)$/i.test(q) ? list[0] : pick(list, q, "change", x => x.change);
+      return { args: { change_id: u.id }, summary: `Undo "${u.change}"` }; }
+    case "accept_briefing": { if (st.briefing && st.briefing.acceptedToday && st.date === today) fail("Today's briefing has already been accepted.");
+      return { args: {}, summary: "Accept today's briefing" }; }
     case "delete_food": { const x = pick(food, a.entry, "food entry", y => `${y.name} ${y.meal} ${y.date}`);
       return { args: { food_id: x.id, date: x.date }, summary: `Remove ${x.name} (${x.meal}, ${x.date}) from the food diary` }; }
   }
@@ -197,9 +203,12 @@ function buildCommand(type, a, status, today) {
 
 /* If the app last reported on an earlier day, show today as it really starts: no quests done yet, the full pass mark
    still needed, to-do lateness and yesterday's result worked out for today. Everything else (to-dos, goals, quests) is unchanged. */
-function freshenStatus(st, today, now = Date.now()) {
+function freshenStatus(st, today, now = Date.now(), statusAt = 0) {
   if (!st) return st;
   const o = JSON.parse(JSON.stringify(st)), was = st.date;
+  /* Background sync health: the phone should report about every 30 minutes. */
+  if (statusAt && now - statusAt > 2 * 3600e3) { const h = Math.round((now - statusAt) / 3600e3);
+    o.syncWarning = `The System hasn't synced for about ${h} hour${h === 1 ? "" : "s"}. The phone may be off or offline, or Android is blocking the background sync: Settings → Apps → The System → Battery → Unrestricted. Queued changes apply once it syncs.`; }
   /* An emergency stays visible until it really expires (it can run past midnight); time left is worked out now. */
   if (o.emergency) { const exp = Date.parse(o.emergency.expiresAt || ""); if (!(exp > now)) o.emergency = null; else o.emergency.minutesLeft = Math.round((exp - now) / 60000); }
   if (!was || was >= today) return o;

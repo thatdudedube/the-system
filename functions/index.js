@@ -96,7 +96,7 @@ exports.systemApi = onRequest({ timeoutSeconds: 30 }, async (req, res) => {
     }
     if (who.role === "muse") {
       const ctx = museCtx(who.acct);
-      if (route === "GET /status") { const s = await ctx.status(); res.json(Object.assign({ freshness: L.freshness(s.at) }, L.freshenStatus(s.status, ctx.today) || {}, { waiting_to_apply: s.pending })); return; }
+      if (route === "GET /status") { const s = await ctx.status(); res.json(Object.assign({ freshness: L.freshness(s.at) }, L.freshenStatus(s.status, ctx.today, Date.now(), s.at) || {}, { waiting_to_apply: s.pending })); return; }
       if (route === "GET /changes") { res.json({ changes: await ctx.recent() }); return; }
       if (route === "POST /change") {
         if (!L.TYPES.includes(body.type)) { res.status(400).json({ error: "type must be one of " + L.TYPES.join(", ") }); return; }
