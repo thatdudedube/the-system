@@ -1,0 +1,62 @@
+name: Deploy Muse connection
+
+# The small server that lets Muse (or Claude) read The System and queue changes.
+# Runs only when the server's own files change. Lives in the Ribbon Firebase project as its own
+# codebase ("system"), so Ribbon's deploys and this one never touch each other's functions.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'functions/**'
+      - 'firebase.json'
+      - 'tests/backend.test.js'
+      - '.github/workflows/deploy-backend.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: system-backend-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the server's dependencies (the tests load them)
+        run: npm install --omit=dev --no-audit --no-fund
+        working-directory: functions
+      - name: Server tests
+        run: node --test tests/backend.test.js
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Write credentials
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          test -s "$RUNNER_TEMP/sa.json" || (echo "The FIREBASE_SERVICE_ACCOUNT secret is missing from this repo. See the setup steps." && exit 1)
+      - run: npm install --omit=dev --no-audit --no-fund
+        working-directory: functions
+      - name: Deploy the Muse connection
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+        run: npx --yes firebase-tools@14 deploy --only functions:system --project ribbon-a1d6f --force --non-interactive
+      - name: Check it answers
+        run: |
+          sleep 20
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://europe-west2-ribbon-a1d6f.cloudfunctions.net/systemMcp -H 'Content-Type: application/json' -d '{}')
+          echo "systemMcp answered HTTP $code (401 = up and asking for a key)"
+          test "$code" = "401"
