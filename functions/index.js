@@ -10,7 +10,7 @@ const MCP = require("./mcp");
 admin.initializeApp();
 setGlobalOptions({ region: "europe-west2", maxInstances: 2, memory: "256MiB" });
 const db = admin.firestore();
-const BASE = "https://europe-west2-ribbon-a1d6f.cloudfunctions.net";
+const BASE = "https://europe-west2-the-system-8dcbf.cloudfunctions.net";
 const BAD_KEY = "That key isn't valid. In The System, go to Learn → Settings → Muse connection.";
 const MAX_STATUS = 300000, MAX_QUEUE_PER_DAY = 300, MAX_REGISTER_PER_DAY = 10;
 
