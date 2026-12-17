@@ -201,6 +201,7 @@ jobs:
                   <service android:name=".WaterTile" android:exported="true" android:icon="@drawable/ic_drop" android:label="Water +1" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"><intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter></service>
                   <service android:name=".TeethTile" android:exported="true" android:icon="@drawable/ic_tooth" android:label="Teeth +1" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"><intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter></service>
                   <service android:name=".StairsTile" android:exported="true" android:icon="@drawable/ic_stairs" android:label="Stairs +1" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"><intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter></service>
+                  <service android:name=".BgSync" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
                   <receiver android:name=".QuickLogReceiver" android:exported="false">
                       <intent-filter><action android:name="uk.thesystem.QUICKLOG"/></intent-filter>
                   </receiver>
@@ -331,6 +332,7 @@ jobs:
                   web.addJavascriptInterface(new Bridge(), "Android");
                   if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
                   if (saved != null) web.restoreState(saved); else web.loadUrl(HOME);
+                  BgSync.schedule(this);
               }
 
               private void openExternal(Uri u) {
@@ -339,8 +341,12 @@ jobs:
               }
 
               @Override
+              protected void onPause() { super.onPause(); BgSync.foreground = false; }
+
+              @Override
               protected void onResume() {
                   super.onResume();
+                  BgSync.foreground = true;
                   if (web != null) web.evaluateJavascript("window.pullQuickLogs&&window.pullQuickLogs();window.onAppResume&&window.onAppResume();window.refreshSteps&&window.Android&&window.Android.requestSteps&&window.Android.requestSteps()", null);
               }
 
@@ -829,6 +835,94 @@ jobs:
               }
           }
           EOF
+      - name: Write background sync job
+        run: |
+          A=android/app/src/main
+          cat > $A/java/uk/thesystem/app/BgSync.java <<'EOF'
+          package uk.thesystem.app;
+
+          import android.app.job.JobInfo;
+          import android.app.job.JobParameters;
+          import android.app.job.JobScheduler;
+          import android.app.job.JobService;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import androidx.webkit.WebViewAssetLoader;
+          import androidx.webkit.WebViewClientCompat;
+
+          /* Runs The System invisibly about every 30 minutes (when there's a network) so Muse sees fresh data,
+             Muse's changes are applied and the day is judged without opening the app. Skips while the app is on screen. */
+          public class BgSync extends JobService {
+              static final int JOB = 4242;
+              static volatile boolean foreground = false;
+              private final Handler h = new Handler(Looper.getMainLooper());
+              private WebView web;
+              private JobParameters params;
+
+              public static void schedule(Context c) {
+                  JobScheduler js = c.getSystemService(JobScheduler.class);
+                  if (js == null) return;
+                  for (JobInfo j : js.getAllPendingJobs()) if (j.getId() == JOB) return;
+                  JobInfo info = new JobInfo.Builder(JOB, new ComponentName(c, BgSync.class))
+                          .setPeriodic(30 * 60 * 1000L, 10 * 60 * 1000L)
+                          .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                          .setPersisted(true).build();
+                  try { js.schedule(info); } catch (Exception e) { }
+              }
+
+              @Override
+              public boolean onStartJob(JobParameters p) {
+                  if (foreground) return false;
+                  params = p;
+                  h.post(() -> {
+                      try {
+                          Context c = getApplicationContext();
+                          web = new WebView(c);
+                          WebSettings s = web.getSettings();
+                          s.setJavaScriptEnabled(true);
+                          s.setDomStorageEnabled(true);
+                          final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                                  .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(c)).build();
+                          web.setWebViewClient(new WebViewClientCompat() {
+                              @Override
+                              public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return loader.shouldInterceptRequest(r.getUrl()); }
+                          });
+                          web.addJavascriptInterface(new Object() {
+                              @JavascriptInterface
+                              public void done() { h.post(() -> finish()); }
+                              @JavascriptInterface
+                              public void setEmergencies(String json) {
+                                  getSharedPreferences("emerg", MODE_PRIVATE).edit().putString("plan", json).apply();
+                                  EmergencyReceiver.scheduleAll(getApplicationContext());
+                              }
+                          }, "AndroidBg");
+                          web.loadUrl("https://appassets.androidplatform.net/assets/index.html?bg=1");
+                          h.postDelayed(this::finish, 55000);
+                      } catch (Throwable t) { finish(); }
+                  });
+                  return true;
+              }
+
+              private void finish() {
+                  if (web != null) { try { web.stopLoading(); web.destroy(); } catch (Throwable t) { } web = null; }
+                  if (params != null) { JobParameters p = params; params = null; jobFinished(p, false); }
+              }
+
+              @Override
+              public boolean onStopJob(JobParameters p) {
+                  h.post(() -> { params = null; if (web != null) { try { web.destroy(); } catch (Throwable t) { } web = null; } });
+                  return true;
+              }
+          }
+          EOF
+
       - name: Restore signing key from secrets
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
