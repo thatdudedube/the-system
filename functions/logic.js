@@ -8,8 +8,12 @@ const looksLikeKey = k => typeof k === "string" && /^sys_[A-Za-z0-9_-]{40,60}$/.
 const hashKey = k => crypto.createHash("sha256").update(String(k)).digest("hex");
 /* "Authorization: Bearer sys_…", or in the path (/k/sys_…) for clients that can only be given an address. */
 function keyFromRequest(headers, path) {
-  const h = String((headers && (headers.authorization || headers.Authorization)) || "");
-  const m = h.match(/^Bearer\s+(\S+)$/i); if (m && looksLikeKey(m[1])) return m[1];
+  const hs = headers || {}, clean = v => String(v || "").trim().replace(/^["']+|["']+$/g, "");
+  const auth = clean(hs.authorization || hs.Authorization), m = auth.match(/^(?:Bearer|Token|Key|Api-Key|ApiKey)\s+(.+)$/i);
+  const found = [m ? clean(m[1]) : auth];
+  for (const n of ["x-api-key", "api-key", "apikey", "x-api-token", "x-auth-token", "x-access-token", "x-key", "key", "token"]) found.push(clean(hs[n]));
+  if (/^Basic\s+/i.test(auth)) { try { const d = Buffer.from(auth.slice(6).trim(), "base64").toString(); found.push(...d.split(":").map(clean)); } catch (e) {} }
+  for (const k of found) if (looksLikeKey(k)) return k;
   const p = String(path || "").match(/\/k\/(sys_[A-Za-z0-9_-]+)/); return p && looksLikeKey(p[1]) ? p[1] : "";
 }
 
