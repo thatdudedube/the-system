@@ -1239,6 +1239,9 @@ function museJSON(){ const d=today(), now=new Date(); const need=Math.min(S.thre
     goals:museGoals(),
     settings:(()=>{ let g={}; try{ g=gd().settings.goals; }catch(e){} return {pass_mark:S.threshold||6,calorie_target:S.kcalTarget||1700,nutrient_goals:{protein:g.protein,carbs:g.carbs,fat:g.fat,fibre:g.fibre,sugar:g.sugar,saturates:g.sat,salt:g.salt},reminder_on:!!(S.reminder&&S.reminder.on),reminder_time:(S.reminder&&S.reminder.time)||'21:00',daily_briefing:!S.briefOff,simple_mode:!!S.simple,swipe:S.swipe||'rtl',hunter_name:S.name||''}; })(),
     workouts:(S.workouts||[]).map(w=>({id:w.id,name:w.name,rounds:w.rounds||1,description:w.desc||'',items:w.items.map(it=>{ const ex=exById(it.ex); return {exercise:ex?ex.name:it.ex,variant:it.variant,amount:it.amt}; })})),
+    briefing:(()=>{ const q=quoteOfDay(); return {date:new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}),day:dayIndex(),quote:{text:q.t,author:q.a},mission:missionLines().map(l=>l.replace(/<[^>]+>/g,'')),acceptedToday:S.lastBrief===d,xpForAccepting:Math.round(5*weakMult())}; })(),
+    sync:{source:BG?'background':'app',backgroundLast:S.bgLastAt?new Date(S.bgLastAt).toISOString():null,appLast:S.appLastAt?new Date(S.appLastAt).toISOString():null},
+    undoable:(S.museUndo||[]).slice(0,10).map(u=>({id:u.id,change:u.summary,at:new Date(u.at).toISOString()})),
     text:museStatus() }; }
 function museGoals(){ const out=[]; for(const p of ['week','month']){ const k=periodKey(p), f=periodFilter(p);
     for(const g of AUTO_GOALS){ if(g.period!==p) continue; let prog=0; try{ prog=Math.round(g.prog(f)*10)/10; }catch(e){} out.push({id:g.id,kind:'auto',period:p,name:gName(g),target:gTarget(g),progress:prog,met:!!S.goalsDone[g.id+'|'+k],xp:gXp(g),subcategory:gPrim(g),hidden:gHidden(g)}); }
@@ -1248,7 +1251,61 @@ function creditTaskDay(t,d){ S.doneDays=S.doneDays||{}; const ids=new Set(S.done
   if(!t.link){ const base=DIFF[t.diff].xp*weakMult(); S.log.push({task:t.id,date:d,sub:t.primary,xp:Math.round(base)}); (t.secondary||[]).slice(0,3).forEach(sub=>S.log.push({task:t.id,date:d,sub,xp:Math.round(base*.25)})); recomputeRecap(d); }
   if(d>(t.last||'')){ t.streak=(t.last===prevActiveDay(d))?(t.streak||0)+1:1; t.best=Math.max(t.best||0,t.streak); t.last=d; }
   return true; }
-function applyCloudCommand(c){ const a=c.args||{}, d0=today(); const okSub=x=>ALL_SUBS.includes(x)?x:null, okDiff=x=>['easy','medium','hard'].includes(x)?x:null;
+const UNDO_ADDS={add_todo:()=>S.todos,add_daily_quest:()=>S.tasks,add_quest:()=>S.quests,add_saved_workout:()=>S.workouts,add_goal:()=>S.manualGoals,add_exercise:()=>S.customEx,log_workout:()=>S.sets};
+const clone=o=>o==null?o:JSON.parse(JSON.stringify(o));
+function undoCapture(c){ const a=c.args||{}, t=c.type, d0=today();
+  if(UNDO_ADDS[t]) return {k:'add',type:t,ids:(UNDO_ADDS[t]()||[]).map(x=>x.id)};
+  if(t==='log_food'){ const d=a.date||d0; return {k:'addFood',d,ids:(S.food[d]||[]).map(x=>x.id)}; }
+  if(t==='tick_quest'){ const x=S.tasks.find(y=>y.id===a.task_id); if(!x) return null; const d=a.date||d0; return {k:'tick',task_id:x.id,d,prev:clone({last:x.last,streak:x.streak,best:x.best,prevLast:x.prevLast,prevStreak:x.prevStreak}),dd:clone((S.doneDays||{})[d]||[]),logs:S.log.filter(e=>e.task===x.id&&e.date===d).length}; }
+  if(t==='untick_quest') return {k:'untick',task_id:a.task_id};
+  if(t==='edit_daily_quest'||t==='delete_daily_quest'){ const i=S.tasks.findIndex(y=>y.id===a.task_id); return i<0?null:{k:'restore',coll:'tasks',i,obj:clone(S.tasks[i])}; }
+  if(t==='edit_todo'||t==='delete_todo'){ const i=S.todos.findIndex(y=>y.id===a.todo_id); return i<0?null:{k:'restore',coll:'todos',i,obj:clone(S.todos[i])}; }
+  if(t==='delete_saved_workout'){ const i=S.workouts.findIndex(y=>y.id===a.workout_id); return i<0?null:{k:'restore',coll:'workouts',i,obj:clone(S.workouts[i])}; }
+  if(t==='complete_todo') return {k:'todo',id:a.todo_id};
+  if(t==='complete_quest_step') return {k:'step',q:a.quest_id,i:a.step_index};
+  if(t==='log_tracker'){ const d=a.date||d0; return {k:'habit',h:a.tracker,d,prev:habitCount(a.tracker,d)}; }
+  if(t==='delete_workout_log'){ const st=S.sets.find(y=>y.id===a.set_id); return st?{k:'set',set:clone(st),logs:clone(S.log.filter(e=>e.task===st.id))}:null; }
+  if(t==='delete_food'){ const d=a.date||d0, i=(S.food[d]||[]).findIndex(y=>y.id===a.food_id); return i<0?null:{k:'food',d,i,obj:clone(S.food[d][i])}; }
+  if(t==='edit_goal'||t==='delete_goal'){ const i=(S.manualGoals||[]).findIndex(g=>g.id===a.goal_id); if(i>=0) return {k:'restore',coll:'manualGoals',i,obj:clone(S.manualGoals[i])}; return {k:'goalOv',id:a.goal_id,prev:clone((S.goalOv||{})[a.goal_id])}; }
+  if(t==='log_goal_progress') return {k:'goalCount',id:a.goal_id,n:Number(a.amount)||1};
+  if(t==='delete_exercise') return {k:'exercise',id:a.ex};
+  if(t==='update_settings'){ let g={}; try{ g=clone(gd().settings.goals); }catch(e){} return {k:'settings',prev:clone({threshold:S.threshold,kcal:S.kcalTarget,goals:g,reminder:S.reminder,briefOff:S.briefOff,simple:S.simple,swipe:S.swipe,name:S.name})}; }
+  if(t==='accept_briefing') return {k:'brief',d:d0,prev:S.lastBrief};
+  return null; }
+function undoApply(u){ const d0=today();
+  switch(u.k){
+    case 'add':{ const list=UNDO_ADDS[u.type]()||[]; const fresh=list.filter(x=>!u.ids.includes(x.id)); if(!fresh.length) return 'Nothing left to undo.';
+      for(const x of fresh){ if(u.type==='log_workout') delSet(x.id);
+        else if(u.type==='add_exercise'){ if((S.sets||[]).some(st=>st.ex===x.id)){ S.exArchive=(S.exArchive||[]).concat([x]); } S.customEx=S.customEx.filter(e=>e.id!==x.id); }
+        else { const L=UNDO_ADDS[u.type](); L.splice(L.findIndex(y=>y.id===x.id),1); } }
+      return 'Removed what was added.'; }
+    case 'addFood':{ const fresh=(S.food[u.d]||[]).filter(x=>!u.ids.includes(x.id)); S.food[u.d]=(S.food[u.d]||[]).filter(x=>u.ids.includes(x.id)); gdChanged(u.d); return fresh.length?'Removed from the food diary.':'Nothing left to undo.'; }
+    case 'tick':{ const x=S.tasks.find(y=>y.id===u.task_id); if(!x) return 'That quest no longer exists.';
+      if(u.d===d0&&x.last===d0&&u.prev.last!==d0){ toggleTask(x.id); return 'Unticked.'; }
+      Object.assign(x,u.prev); S.doneDays=S.doneDays||{}; S.doneDays[u.d]=u.dd; let extra=S.log.filter(e=>e.task===x.id&&e.date===u.d).length-u.logs;
+      for(let i=S.log.length-1;i>=0&&extra>0;i--){ if(S.log[i].task===x.id&&S.log[i].date===u.d){ S.log.splice(i,1); extra--; } } recomputeRecap(u.d); return 'Tick removed.'; }
+    case 'untick':{ const x=S.tasks.find(y=>y.id===u.task_id); if(x&&x.last!==d0) toggleTask(x.id); return 'Ticked again.'; }
+    case 'restore':{ const L=S[u.coll]=S[u.coll]||[]; const j=L.findIndex(y=>y.id===u.obj.id); if(j>=0) L[j]=u.obj; else L.splice(Math.min(u.i,L.length),0,u.obj); return 'Put back as it was.'; }
+    case 'todo':{ undoTodo(u.id); return 'To-do reopened (XP removed).'; }
+    case 'step':{ const q=(S.quests||[]).find(y=>y.id===u.q); if(q&&q.steps[u.i]&&q.steps[u.i].d) toggleStep(u.q,u.i); return 'Step unticked.'; }
+    case 'habit':{ habitSet(u.h,u.prev,false,u.d); return u.h+' back to '+u.prev+'.'; }
+    case 'set':{ if(!S.sets.some(y=>y.id===u.set.id)){ S.sets.push(u.set); S.log.push(...u.logs); recomputeRecap(u.set.date); } return 'Workout entry restored.'; }
+    case 'food':{ S.food[u.d]=S.food[u.d]||[]; if(!S.food[u.d].some(y=>y.id===u.obj.id)) S.food[u.d].splice(Math.min(u.i,S.food[u.d].length),0,u.obj); gdChanged(u.d); return 'Food entry restored.'; }
+    case 'goalOv':{ S.goalOv=S.goalOv||{}; if(u.prev) S.goalOv[u.id]=u.prev; else delete S.goalOv[u.id]; return 'Goal restored.'; }
+    case 'goalCount':{ const g=(S.manualGoals||[]).find(x=>x.id===u.id); if(g) manualAdd(u.id,-u.n); return 'Progress taken back.'; }
+    case 'exercise':{ const x=(S.exArchive||[]).find(e=>e.id===u.id); if(x&&!S.customEx.some(e=>e.id===x.id)){ S.customEx.push(x); S.exArchive=S.exArchive.filter(e=>e.id!==x.id); } return 'Exercise back in the Train list.'; }
+    case 'settings':{ const p=u.prev; S.threshold=p.threshold; S.kcalTarget=p.kcal; try{ Object.assign(gd().settings.goals,p.goals); }catch(e){} S.reminder=p.reminder; S.briefOff=p.briefOff; S.simple=p.simple; S.swipe=p.swipe; S.name=p.name; try{ syncReminder(); applySimple(); }catch(e){} return 'Settings put back.'; }
+    case 'brief':{ S.lastBrief=u.prev; S.log=S.log.filter(e=>!(e.task==='brief'&&e.date===u.d)); recomputeRecap(u.d); return 'Briefing XP removed.'; }
+  }
+  return 'That change can\'t be undone.'; }
+function applyCloudCommand(c){
+  if(c.type==='undo_change'){ const k=(S.museUndo||[]).findIndex(u=>u.id===(c.args||{}).change_id); if(k<0) return {ok:false,msg:'That change can no longer be undone.'};
+    const u=S.museUndo.splice(k,1)[0]; let msg; try{ msg=undoApply(u); }catch(e){ return {ok:false,msg:'Undo failed: '+(e&&e.message||e)}; } try{ checkGoals(); }catch(e){} save(); return {ok:true,msg:'Undid "'+u.summary+'": '+msg}; }
+  let cap=null; try{ cap=undoCapture(c); }catch(e){}
+  const r=applyCloudCommandRaw(c);
+  if(r&&r.ok&&cap&&!/^Already|Nothing to change/.test(r.msg||'')){ S.museUndo=[Object.assign({id:c.id,summary:c.summary||c.type,at:Date.now()},cap)].concat((S.museUndo||[]).filter(u=>u.id!==c.id)).slice(0,15); save(); }
+  return r; }
+function applyCloudCommandRaw(c){ const a=c.args||{}, d0=today(); const okSub=x=>ALL_SUBS.includes(x)?x:null, okDiff=x=>['easy','medium','hard'].includes(x)?x:null;
   const task=id=>S.tasks.find(x=>x.id===id);
   switch(c.type){
     case 'tick_quest':{ const t=task(a.task_id); if(!t) return {ok:false,msg:'That daily quest no longer exists.'}; const d=a.date||d0;
@@ -1299,6 +1356,7 @@ function applyCloudCommand(c){ const a=c.args||{}, d0=today(); const okSub=x=>AL
       if(a.swipe){ S.swipe=a.swipe; done.push('swipe '+a.swipe); }
       if(a.hunter_name){ S.name=String(a.hunter_name).slice(0,30); done.push('name '+S.name); }
       save(); return {ok:true,msg:done.length?'Changed: '+done.join(', ')+'.':'Nothing to change.'}; }
+    case 'accept_briefing':{ if(S.lastBrief===d0) return {ok:true,msg:'Already accepted today.'}; S.lastBrief=d0; const xp=Math.round(5*weakMult()); S.log.push({task:'brief',date:d0,sub:'Focus',xp}); recomputeRecap(d0); save(); return {ok:true,msg:'Briefing accepted · +'+xp+' XP → Focus.'}; }
     case 'delete_food':{ const d=a.date||d0; if(!(S.food[d]||[]).some(x=>x.id===a.food_id)) return {ok:true,msg:'Already gone.'}; S.food[d]=S.food[d].filter(x=>x.id!==a.food_id); gdChanged(d); return {ok:true,msg:'Removed.'}; }
   }
   return {ok:false,msg:'This version of The System does not know that change. Update the app.'}; }
@@ -1307,6 +1365,7 @@ async function cloudPost(path,body,key){ const r=await fetch(CLOUD_BASE+'/system
 function cloudSync(){ if(!cloudOn()) return Promise.resolve(); if(_cloudBusy) return _cloudBusy;
   _cloudBusy=(async()=>{ try{ for(let round=0;round<3;round++){
       const results=window._cloudResults||[]; window._cloudResults=[];
+      if(BG) S.bgLastAt=Date.now(); else S.appLastAt=Date.now();
       const j=await cloudPost('/sync',{status:museJSON(),results},S.cloud.dev);
       S.cloud.at=Date.now(); S.cloud.err='';
       const cmds=(j.commands||[]).filter(c=>!(window._cloudSeen||(window._cloudSeen={}))[c.id]);
@@ -1337,7 +1396,8 @@ function showCloudSetup(){ if(!cloudOn()) return; document.getElementById('modal
 function renderCloud(){ const el=document.getElementById('cloudBox'); if(!el) return;
   if(!cloudOn()){ el.innerHTML=`<div class="muted" style="font-size:12px;margin-bottom:6px">Lets Muse see your live quests and tick things off, add to-dos and log water for you.</div><button class="btn sm primary" onclick="cloudConnect()">Connect Muse</button>`; return; }
   const at=S.cloud.at?new Date(S.cloud.at).toTimeString().slice(0,5):'never';
-  el.innerHTML=`<div class="sub"><b>Connected<br><span class="muted" style="font-weight:400;font-size:12px">${S.cloud.err?esc(S.cloud.err):'Last synced '+at}</span></b><span><button class="btn sm" onclick="cloudSync().then(()=>sys('Muse','Synced.'))">Sync now</button></span></div>
+  const bg=S.bgLastAt?Math.round((Date.now()-S.bgLastAt)/60000):null; const bgTxt=bg==null?'Background sync: not run yet':'Background sync: '+(bg<60?bg+' min ago':Math.round(bg/60)+' h ago')+(bg>120?' ⚠ check battery is Unrestricted':'');
+  el.innerHTML=`<div class="sub"><b>Connected<br><span class="muted" style="font-weight:400;font-size:12px">${S.cloud.err?esc(S.cloud.err):'Last synced '+at}<br>${bgTxt}</span></b><span><button class="btn sm" onclick="cloudSync().then(()=>sys('Muse','Synced.'))">Sync now</button></span></div>
   <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm primary" style="flex:1" onclick="showCloudSetup()">Muse setup</button><button class="btn sm" style="flex:1" onclick="cloudRotate()">New address</button><button class="btn sm" style="flex:1" onclick="cloudDisconnect()">Disconnect</button></div>`; }
 function applySimple(){ document.body.classList.toggle('simple',!!S.simple); const on=document.querySelector('.nav button.on'); if(S.simple&&on&&on.dataset.v==='food') document.querySelector('.nav button[data-v="player"]').click(); }
 function render(){ applySimple(); applyWins(); renderTop(); renderPlayer(); renderQuotes(); renderTodos(); renderNotesDue(); renderSrs(); renderWeekly(); renderMoodCorr(); renderTracks(); renderMood(); renderJournal(); renderFood(); renderBoss(); renderEmergency(); renderBanner(); renderStrip(); renderEvents(); renderQuests(); renderTrackers(); renderSkillTree(); renderGoals(); renderTrain(); renderStats(); renderProgress(); renderAch(); renderLearn(); }
