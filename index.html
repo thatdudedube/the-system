@@ -1209,7 +1209,7 @@ function renderMuse(){ const el=document.getElementById('museBox'); if(!el) retu
 
 /* ---- Muse connection (live, two-way): The System's own small server in the Ribbon Firebase project ----
    The app pushes its status and collects changes Muse queued; Muse reads status and queues changes through an MCP connector. */
-const CLOUD_BASE='https://europe-west2-ribbon-a1d6f.cloudfunctions.net';
+const CLOUD_BASE='https://europe-west2-the-system-8dcbf.cloudfunctions.net';
 function cloudOn(){ return !!(S.cloud&&S.cloud.dev); }
 function museJSON(){ const d=today(), now=new Date(); const need=Math.min(S.threshold||6,S.tasks.length); const st=hpState(); const y=addDays(d,-1), yd=doneOn(y);
   const E=S.emergency; const em=(E&&E.date===d&&E.done===false&&Date.now()<E.expires)?{name:EMERGENCIES[E.id].n,task:EMERGENCIES[E.id].d,expires:new Date(E.expires).toTimeString().slice(0,5),xp:EMERGENCIES[E.id].xp}:null;
