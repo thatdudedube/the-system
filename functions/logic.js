@@ -195,6 +195,26 @@ function buildCommand(type, a, status, today) {
   fail("Unknown action.");
 }
 
+/* If the app last reported on an earlier day, show today as it really starts: no quests done yet, the full pass mark
+   still needed, to-do lateness and yesterday's result worked out for today. Everything else (to-dos, goals, quests) is unchanged. */
+function freshenStatus(st, today, now = Date.now()) {
+  if (!st) return st;
+  const o = JSON.parse(JSON.stringify(st)), was = st.date;
+  /* An emergency stays visible until it really expires (it can run past midnight); time left is worked out now. */
+  if (o.emergency) { const exp = Date.parse(o.emergency.expiresAt || ""); if (!(exp > now)) o.emergency = null; else o.emergency.minutesLeft = Math.round((exp - now) / 60000); }
+  if (!was || was >= today) return o;
+  const doneThen = st.doneToday || (st.tasks || []).filter(t => t.done).length;
+  o.yesterday = was === addDays(today, -1) ? { done: doneThen, passed: doneThen >= (st.passMark || 0), note: "As of the last time the app synced." } : { note: "The app hasn't synced since " + was + "." };
+  (o.tasks || []).forEach(t => { t.done = false; delete t.progress; });
+  o.doneToday = 0; o.stillNeeded = o.passMark; o.restDay = false; o.foodToday = null;
+  (o.todos || []).forEach(t => { t.overdue = !!(t.due && t.due < today); });
+  if (o.trackers) Object.values(o.trackers).forEach(x => { x.count = 0; });
+  o.date = today; o.lastSyncedDay = was;
+  o.staleNote = "The app hasn't been opened or synced yet today, so today's quests show as not started. HP and streaks are as of " + was + ".";
+  if (typeof o.text === "string") o.text = "(Last synced " + was + ")\n" + o.text;
+  return o;
+}
+
 /* How fresh the app's last report is, in words. */
 function freshness(statusAt, now = Date.now()) {
   if (!statusAt) return "The System hasn't sent anything yet. Open the app on the phone once.";
@@ -205,4 +225,4 @@ function freshness(statusAt, now = Date.now()) {
 }
 const QUEUED_NOTE = "Queued. The System applies it within a minute if the app is open, otherwise as soon as Dube opens it; ticks still count for the day they were meant for.";
 
-module.exports = { MEALS, newKey, looksLikeKey, hashKey, keyFromRequest, londonToday, addDays, isDate, UserError, buildCommand, freshness, pick, TYPES, TRACKERS, QUEUED_NOTE };
+module.exports = { freshenStatus, MEALS, newKey, looksLikeKey, hashKey, keyFromRequest, londonToday, addDays, isDate, UserError, buildCommand, freshness, pick, TYPES, TRACKERS, QUEUED_NOTE };
