@@ -53,10 +53,10 @@ jobs:
       - name: Deploy the Muse connection
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
-        run: npx --yes firebase-tools@14 deploy --only functions:system --project ribbon-a1d6f --force --non-interactive
+        run: npx --yes firebase-tools@14 deploy --only functions:system --project the-system-8dcbf --force --non-interactive
       - name: Check it answers
         run: |
           sleep 20
-          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://europe-west2-ribbon-a1d6f.cloudfunctions.net/systemMcp -H 'Content-Type: application/json' -d '{}')
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://europe-west2-the-system-8dcbf.cloudfunctions.net/systemMcp -H 'Content-Type: application/json' -d '{}')
           echo "systemMcp answered HTTP $code (401 = up and asking for a key)"
           test "$code" = "401"
