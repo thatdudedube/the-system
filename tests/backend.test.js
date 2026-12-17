@@ -168,3 +168,16 @@ test("goals, custom exercises and settings: validation", () => {
   assert.throws(() => b("update_settings", { pass_mark: 50 }), /Pass mark/);
   assert.throws(() => b("update_settings", {}), /which setting/);
 });
+
+test("a status from an earlier day shows today as not started", () => {
+  const y = L.addDays(today, -1);
+  const old = Object.assign({}, STATUS, { date: y, doneToday: 6, passMark: 6, stillNeeded: 0, tasks: STATUS.tasks.map(t => Object.assign({}, t, { done: true })), todos: [{ id: "d1", text: "Call the bank", due: y, overdue: false }], trackers: { water: { count: 8 } } });
+  const f = L.freshenStatus(old, today);
+  assert.equal(f.date, today); assert.equal(f.doneToday, 0); assert.equal(f.stillNeeded, 6); assert.ok(f.tasks.every(t => !t.done));
+  assert.equal(f.todos[0].overdue, true); assert.equal(f.trackers.water.count, 0); assert.equal(f.yesterday.passed, true); assert.match(f.staleNote, /hasn't been opened/);
+  assert.deepEqual(L.freshenStatus(STATUS, today), STATUS, "today's status is left alone");
+  const now = Date.now(), em = (mins) => Object.assign({}, STATUS, { emergency: { name: "Hydration order", expiresAt: new Date(now + mins * 60000).toISOString(), minutesLeft: 999 } });
+  assert.equal(L.freshenStatus(em(90), today, now).emergency.minutesLeft, 90, "time left recomputed");
+  assert.equal(L.freshenStatus(em(-5), today, now).emergency, null, "expired emergency dropped");
+  assert.ok(L.freshenStatus(Object.assign(em(120), { date: y }), today, now).emergency, "overnight emergency kept on a stale status");
+});

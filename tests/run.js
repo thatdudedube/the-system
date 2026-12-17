@@ -110,15 +110,27 @@ const CLOCK = `if(!window.__real){ window.__real=today; window.__day=__real(); t
   });
 
   // ---------- emergencies ----------
-  await test('emergency plans stay inside 08:00–19:00 and 3–5 hours', () => {
-    const r = A.run(`S.day1=addDays(today(),-20); let bad=0; for(let i=0;i<60;i++){ S.emPlan={}; planEmergencies(); for(const p of Object.values(S.emPlan)){ if(!p) continue; const h=new Date(p.at).getHours(); if(h<8||h>19||p.hours<3||p.hours>5) bad++; } } bad`);
-    eq(r, 0, 'plans outside the window');
+  await test('emergency plans can fall at any time of day and last 3–5 hours', () => {
+    const r = A.run(`S.day1=addDays(today(),-20); let bad=0, hrs=new Set(); for(let i=0;i<80;i++){ S.emPlan={}; planEmergencies(); for(const p of Object.values(S.emPlan)){ if(!p) continue; hrs.add(new Date(p.at).getHours()); if(p.hours<3||p.hours>5) bad++; } } [bad, hrs.size]`);
+    eq(r[0], 0, 'bad durations'); ok(r[1] > 12, 'start times not spread across the day: ' + r[1]);
   });
   await test('emergency activates at its start and expires if missed', () => {
-    const r = A.run(`const t=today(); S.emergency=null; S.emPlan={[t]:{at:Date.now()+600000,id:1,hours:3}}; spawnEmergency(); const before=!!S.emergency;
-      S.emPlan[t].at=Date.now()-60000; spawnEmergency(); const active=S.emergency&&S.emergency.done===false;
-      S.emergency=null; S.emPlan[t].at=Date.now()-6*3600e3; spawnEmergency(); [before,active,S.emergency.done]`);
+    const r = A.run(`const realNow=Date.now; const t=today(); const at=h=>new Date(t+'T'+h+':00').getTime(); let out;
+      try{ Date.now=()=>at('15:00');
+        S.emergency=null; S.emDone={}; S.emPlan={[t]:{at:at('15:10'),id:1,hours:3}}; spawnEmergency(); const before=!!S.emergency;
+        S.emPlan[t].at=at('14:59'); spawnEmergency(); const active=S.emergency&&S.emergency.done===false;
+        S.emergency=null; S.emDone={}; S.emPlan[t].at=at('10:00'); spawnEmergency(); out=[before,active,S.emergency.done];
+      } finally { Date.now=realNow; } out`);
     eq(r[0], false, 'started early'); eq(r[1], true, 'did not start'); eq(r[2], 'expired', 'missed state');
+  });
+  await test('an emergency that appears overnight starts its clock at 08:00 and survives midnight', () => {
+    const r = A.run(`const realNow=Date.now; const t=today(), y=addDays(t,-1); const at=(d,h)=>new Date(d+'T'+h+':00').getTime(); let out;
+      try{ Date.now=()=>at(t,'07:30'); S.emergency=null; S.emDone={}; S.emPlan={[y]:{at:at(y,'23:40'),id:1,hours:3},[t]:null};
+        spawnEmergency(); const E=S.emergency; const st=museJSON();
+        out=[!!E&&E.done===false, new Date(E.expires).getHours(), !!st.emergency, emClockStart(at(t,'03:00'))===at(t,'08:00'), emClockStart(at(t,'13:00'))===at(t,'13:00')];
+        habitSet('water',8,false); checkEmergency(); out.push(S.emergency.done===true);
+      } finally { Date.now=realNow; S.emergency=null; } out`);
+    eq(r[0], true, 'not active'); eq(r[1], 11, 'clock did not start at 08:00'); eq(r[2], true, 'Muse cannot see it'); eq(r[3], true, 'overnight start'); eq(r[4], true, 'daytime start'); eq(r[5], true, 'water did not clear it');
   });
 
   await test('ticking push-up / healthy-eating / water quests counts toward weekly goals (no double count)', () => {
@@ -264,6 +276,23 @@ const CLOCK = `if(!window.__real){ window.__real=today; window.__day=__real(); t
     if (ok2) eq(res.hp, st.hp, 'HP lost despite Muse ticks'); ok(res.lp, 'day not judged after sync');
   });
 
+  await test('background mode: syncs, judges the day, saves, reports done, shows nothing', async () => {
+    const F0 = await boot(); const st = F0.run(`(()=>{ const s=JSON.parse(JSON.stringify(S)); s.cloud={dev:'sys_BG',mcp:'m',api:'a',at:0,err:''}; s.lastProcessed=addDays(today(),-1); s.lastBrief=null; s.briefOff=false; return s; })()`); F0.close();
+    let done = 0, syncs = 0;
+    const dom = new JSDOM(HTML, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://the-system.test/?bg=1',
+      beforeParse(w) { w.scrollTo = () => {}; w.matchMedia = () => ({ matches: false, addEventListener() {}, addListener() {} });
+        w.fetch = async (url) => { if (String(url).includes('/systemApi/sync')) syncs++; return { ok: true, status: 200, json: async () => ({ commands: [] }) }; };
+        w.AndroidBg = { done: () => { done++; } }; w.localStorage.setItem(KEY, JSON.stringify(st)); } });
+    await new Promise(r => setTimeout(r, 3000));
+    const w = dom.window; const r = w.eval(`({lp:S.lastProcessed===today(), brief:!!document.getElementById('brief'), saved:JSON.parse(localStorage.getItem('${KEY}')).lastProcessed===today()})`); w.close();
+    ok(r.lp, 'day not judged'); ok(r.saved, 'not saved'); eq(r.brief, false, 'briefing shown in background'); ok(syncs >= 1, 'no sync'); eq(done, 1, 'done not reported once');
+  });
+  await test('an older open copy never overwrites a newer background save; level-ups wait for the app', () => {
+    const r = A.run(`(()=>{ const before=localStorage.getItem('${KEY}'); localStorage.setItem('system-saved-at', String(Date.now()+60000)); S.name='STALE'; save();
+      const kept=localStorage.getItem('${KEY}')===before, rel=!!window._reloading; window._reloading=false; window._savedAt=Date.now()+60001; return {kept, rel}; })()`);
+    ok(r.kept, 'stale copy overwrote a newer save'); ok(r.rel, 'did not reload');
+    const q = A.run(`(()=>{ S.pendingLU=[[5,4],[6,5]]; replayLevelUps(); return !S.pendingLU; })()`); ok(q, 'pending level-ups not replayed');
+  });
   // ---------- persistence ----------
   const snapshot = A.run(`save(); JSON.parse(localStorage.getItem('${KEY}'))`);
   A.close();
