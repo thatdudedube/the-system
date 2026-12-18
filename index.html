@@ -724,6 +724,9 @@ const BOOKS = [
 const KEY='system-levelling-v1';
 /* Background mode: the Android app runs this page invisibly every ~30 min (?bg=1) to sync with Muse and judge the day without being opened. */
 const BG=/[?&]bg=1/.test(location.search); const SAVED_AT='system-saved-at';
+if(BG){ const rep=m=>{ try{ if(window.AndroidBg&&AndroidBg.report) AndroidBg.report(String(m).slice(0,200)); }catch(e){} }; window.addEventListener('error',e=>rep((e.message||'error')+' @'+(e.lineno||'?'))); window.addEventListener('unhandledrejection',e=>rep('promise: '+((e.reason&&e.reason.message)||e.reason))); }
+/* The Android background job's own log: when it last ran and how it went. */
+function bgJobInfo(){ try{ const b=window.AndroidBg&&AndroidBg.info?AndroidBg.info():(window.Android&&Android.bgSyncInfo?Android.bgSyncInfo():null); return b?JSON.parse(b):null; }catch(e){ return null; } }
 /* Two copies of the app (the open one and the background one) share storage: never let an older copy overwrite a newer save. */
 function staleCopy(){ try{ return Number(localStorage.getItem(SAVED_AT)||0)>(window._savedAt||0); }catch(e){ return false; } }
 function reloadIfStale(){ if(staleCopy()){ window._reloading=true; try{ location.reload(); }catch(e){} return true; } return false; }
@@ -1240,7 +1243,7 @@ function museJSON(){ const d=today(), now=new Date(); const need=Math.min(S.thre
     settings:(()=>{ let g={}; try{ g=gd().settings.goals; }catch(e){} return {pass_mark:S.threshold||6,calorie_target:S.kcalTarget||1700,nutrient_goals:{protein:g.protein,carbs:g.carbs,fat:g.fat,fibre:g.fibre,sugar:g.sugar,saturates:g.sat,salt:g.salt},reminder_on:!!(S.reminder&&S.reminder.on),reminder_time:(S.reminder&&S.reminder.time)||'21:00',daily_briefing:!S.briefOff,simple_mode:!!S.simple,swipe:S.swipe||'rtl',hunter_name:S.name||''}; })(),
     workouts:(S.workouts||[]).map(w=>({id:w.id,name:w.name,rounds:w.rounds||1,description:w.desc||'',items:w.items.map(it=>{ const ex=exById(it.ex); return {exercise:ex?ex.name:it.ex,variant:it.variant,amount:it.amt}; })})),
     briefing:(()=>{ const q=quoteOfDay(); return {date:new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}),day:dayIndex(),quote:{text:q.t,author:q.a},mission:missionLines().map(l=>l.replace(/<[^>]+>/g,'')),acceptedToday:S.lastBrief===d,xpForAccepting:Math.round(5*weakMult())}; })(),
-    sync:{source:BG?'background':'app',backgroundLast:S.bgLastAt?new Date(S.bgLastAt).toISOString():null,appLast:S.appLastAt?new Date(S.appLastAt).toISOString():null},
+    sync:(()=>{ const j=bgJobInfo(); const t=x=>x?new Date(x).toISOString():null; return {source:BG?'background':'app',backgroundLast:t(S.bgLastAt),appLast:t(S.appLastAt),job:j?{lastAttempt:t(j.startAt),lastResult:j.result||null,lastResultAt:t(j.resultAt),lastTrigger:j.trigger||null,runs:j.runs||0,batteryUnrestricted:!!j.batteryUnrestricted,scheduled:j.scheduled||null}:null}; })(),
     undoable:(S.museUndo||[]).slice(0,10).map(u=>({id:u.id,change:u.summary,at:new Date(u.at).toISOString()})),
     text:museStatus() }; }
 function museGoals(){ const out=[]; for(const p of ['week','month']){ const k=periodKey(p), f=periodFilter(p);
@@ -1361,8 +1364,11 @@ function applyCloudCommandRaw(c){ const a=c.args||{}, d0=today(); const okSub=x=
   }
   return {ok:false,msg:'This version of The System does not know that change. Update the app.'}; }
 let _cloudBusy=null, _cloudT=null;
-async function cloudPost(path,body,key){ const r=await fetch(CLOUD_BASE+'/systemApi'+path,{method:'POST',headers:{'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})},body:JSON.stringify(body||{})}); const j=await r.json().catch(()=>({})); if(!r.ok) throw Object.assign(new Error(j.error||('HTTP '+r.status)),{status:r.status}); return j; }
-function cloudSync(){ if(!cloudOn()) return Promise.resolve(); if(_cloudBusy) return _cloudBusy;
+/* Every request gives up after 20 s, so a request lost when the signal drops can never block syncing. */
+async function cloudPost(path,body,key){ const ac=typeof AbortController!=='undefined'?new AbortController():null; const tm=setTimeout(()=>{ try{ ac&&ac.abort(); }catch(e){} },window._cloudTimeout||20000);
+  try{ return await cloudPostRaw(path,body,key,ac&&ac.signal); } finally { clearTimeout(tm); } }
+async function cloudPostRaw(path,body,key,signal){ const r=await fetch(CLOUD_BASE+'/systemApi'+path,{method:'POST',signal,headers:{'Content-Type':'application/json',...(key?{Authorization:'Bearer '+key}:{})},body:JSON.stringify(body||{})}); const j=await r.json().catch(()=>({})); if(!r.ok) throw Object.assign(new Error(j.error||('HTTP '+r.status)),{status:r.status}); return j; }
+function cloudSync(){ if(!cloudOn()) return Promise.resolve(); if(_cloudBusy&&Date.now()-(window._cloudBusyAt||0)<60000) return _cloudBusy; window._cloudBusyAt=Date.now();
   _cloudBusy=(async()=>{ try{ for(let round=0;round<3;round++){
       const results=window._cloudResults||[]; window._cloudResults=[];
       if(BG) S.bgLastAt=Date.now(); else S.appLastAt=Date.now();
@@ -1396,9 +1402,11 @@ function showCloudSetup(){ if(!cloudOn()) return; document.getElementById('modal
 function renderCloud(){ const el=document.getElementById('cloudBox'); if(!el) return;
   if(!cloudOn()){ el.innerHTML=`<div class="muted" style="font-size:12px;margin-bottom:6px">Lets Muse see your live quests and tick things off, add to-dos and log water for you.</div><button class="btn sm primary" onclick="cloudConnect()">Connect Muse</button>`; return; }
   const at=S.cloud.at?new Date(S.cloud.at).toTimeString().slice(0,5):'never';
-  const bg=S.bgLastAt?Math.round((Date.now()-S.bgLastAt)/60000):null; const bgTxt=bg==null?'Background sync: not run yet':'Background sync: '+(bg<60?bg+' min ago':Math.round(bg/60)+' h ago')+(bg>120?' ⚠ check battery is Unrestricted':'');
+  const bg=S.bgLastAt?Math.round((Date.now()-S.bgLastAt)/60000):null; const j=bgJobInfo(); const ago=x=>{ const m=Math.round((Date.now()-x)/60000); return m<60?m+' min ago':m<2880?Math.round(m/60)+' h ago':Math.round(m/1440)+' days ago'; };
+  let bgTxt=bg==null?'Background sync: not run yet':'Background sync: '+ago(S.bgLastAt);
+  if(j){ bgTxt+=j.startAt?'<br>Last attempt: '+ago(j.startAt)+' · '+esc(j.result||'running')+' · '+(j.runs||0)+' runs':'<br>Android hasn\'t started it yet'; if(!j.batteryUnrestricted) bgTxt+='<br>⚠ Battery is optimised for The System, so Android may hold it back'; }
   el.innerHTML=`<div class="sub"><b>Connected<br><span class="muted" style="font-weight:400;font-size:12px">${S.cloud.err?esc(S.cloud.err):'Last synced '+at}<br>${bgTxt}</span></b><span><button class="btn sm" onclick="cloudSync().then(()=>sys('Muse','Synced.'))">Sync now</button></span></div>
-  <div class="row" style="gap:6px;margin-top:8px"><button class="btn sm primary" style="flex:1" onclick="showCloudSetup()">Muse setup</button><button class="btn sm" style="flex:1" onclick="cloudRotate()">New address</button><button class="btn sm" style="flex:1" onclick="cloudDisconnect()">Disconnect</button></div>`; }
+  ${(window.Android&&Android.bgSyncNow)?`<div class="row" style="gap:6px;margin-top:8px"><button class="btn sm" style="flex:1" onclick="Android.bgSyncNow();sys('Muse','Background sync test started. Close the app; Settings will show the result within about a minute.')">Test background sync</button>${(j&&!j.batteryUnrestricted)?`<button class="btn sm primary" style="flex:1" onclick="Android.openBatterySettings()">Allow in background</button>`:''}</div>`:''}<div class="row" style="gap:6px;margin-top:8px"><button class="btn sm primary" style="flex:1" onclick="showCloudSetup()">Muse setup</button><button class="btn sm" style="flex:1" onclick="cloudRotate()">New address</button><button class="btn sm" style="flex:1" onclick="cloudDisconnect()">Disconnect</button></div>`; }
 function applySimple(){ document.body.classList.toggle('simple',!!S.simple); const on=document.querySelector('.nav button.on'); if(S.simple&&on&&on.dataset.v==='food') document.querySelector('.nav button[data-v="player"]').click(); }
 function render(){ applySimple(); applyWins(); renderTop(); renderPlayer(); renderQuotes(); renderTodos(); renderNotesDue(); renderSrs(); renderWeekly(); renderMoodCorr(); renderTracks(); renderMood(); renderJournal(); renderFood(); renderBoss(); renderEmergency(); renderBanner(); renderStrip(); renderEvents(); renderQuests(); renderTrackers(); renderSkillTree(); renderGoals(); renderTrain(); renderStats(); renderProgress(); renderAch(); renderLearn(); }
 function renderPlayer(){
