@@ -208,7 +208,11 @@ function freshenStatus(st, today, now = Date.now(), statusAt = 0) {
   const o = JSON.parse(JSON.stringify(st)), was = st.date;
   /* Background sync health: the phone should report about every 30 minutes. */
   if (statusAt && now - statusAt > 2 * 3600e3) { const h = Math.round((now - statusAt) / 3600e3);
-    o.syncWarning = `The System hasn't synced for about ${h} hour${h === 1 ? "" : "s"}. The phone may be off or offline, or Android is blocking the background sync: Settings → Apps → The System → Battery → Unrestricted. Queued changes apply once it syncs.`; }
+    const j = o.sync && o.sync.job, why = [];
+    if (j) { if (j.batteryUnrestricted === false) why.push("battery optimisation is still on for The System (Settings → Apps → The System → Battery → Unrestricted, and add it to Never sleeping apps)");
+      if (j.lastResult && !/^ok/.test(j.lastResult)) why.push("the last background attempt said: " + j.lastResult); }
+    o.syncWarning = `The System hasn't synced for about ${h} hour${h === 1 ? "" : "s"}. ` + (why.length ? "Likely cause: " + why.join("; ") + ". " : "The phone may be off or offline, or Android is holding back the background sync. ") +
+      "Queued changes apply once it syncs; nothing is lost. In The System, Settings → Muse connection → Test background sync shows what's happening."; }
   /* An emergency stays visible until it really expires (it can run past midnight); time left is worked out now. */
   if (o.emergency) { const exp = Date.parse(o.emergency.expiresAt || ""); if (!(exp > now)) o.emergency = null; else o.emergency.minutesLeft = Math.round((exp - now) / 60000); }
   if (!was || was >= today) return o;
