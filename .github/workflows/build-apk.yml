@@ -172,6 +172,7 @@ jobs:
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
               <uses-permission android:name="android.permission.health.READ_STEPS"/>
               <uses-permission android:name="android.permission.CAMERA"/>
               <uses-feature android:name="android.hardware.camera" android:required="false"/>
@@ -202,6 +203,9 @@ jobs:
                   <service android:name=".TeethTile" android:exported="true" android:icon="@drawable/ic_tooth" android:label="Teeth +1" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"><intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter></service>
                   <service android:name=".StairsTile" android:exported="true" android:icon="@drawable/ic_stairs" android:label="Stairs +1" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"><intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter></service>
                   <service android:name=".BgSync" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+                  <receiver android:name=".BgAlarm" android:exported="true">
+                      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+                  </receiver>
                   <receiver android:name=".QuickLogReceiver" android:exported="false">
                       <intent-filter><action android:name="uk.thesystem.QUICKLOG"/></intent-filter>
                   </receiver>
@@ -396,6 +400,12 @@ jobs:
                   public String syncFileName(String slot) { return SyncFiles.name(MainActivity.this, slot); }
                   @JavascriptInterface
                   public void unlinkSyncFile(String slot) { SyncFiles.unlink(MainActivity.this, slot); }
+                  @JavascriptInterface
+                  public String bgSyncInfo() { return BgSync.info(MainActivity.this); }
+                  @JavascriptInterface
+                  public void bgSyncNow() { BgSync.runNow(MainActivity.this, "test from Settings"); }
+                  @JavascriptInterface
+                  public void openBatterySettings() { runOnUiThread(() -> { try { startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + getPackageName()))); } catch (Exception e) { try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception e2) { } } }); }
 
                   @JavascriptInterface
                   public void saveFile(String name, String content) {
@@ -841,14 +851,20 @@ jobs:
           cat > $A/java/uk/thesystem/app/BgSync.java <<'EOF'
           package uk.thesystem.app;
 
+          import android.app.AlarmManager;
+          import android.app.PendingIntent;
           import android.app.job.JobInfo;
           import android.app.job.JobParameters;
           import android.app.job.JobScheduler;
           import android.app.job.JobService;
           import android.content.ComponentName;
           import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Build;
           import android.os.Handler;
           import android.os.Looper;
+          import android.os.SystemClock;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebResourceRequest;
           import android.webkit.WebResourceResponse;
@@ -856,34 +872,76 @@ jobs:
           import android.webkit.WebView;
           import androidx.webkit.WebViewAssetLoader;
           import androidx.webkit.WebViewClientCompat;
+          import org.json.JSONObject;
 
-          /* Runs The System invisibly about every 30 minutes (when there's a network) so Muse sees fresh data,
-             Muse's changes are applied and the day is judged without opening the app. Skips while the app is on screen. */
+          /* Runs The System invisibly so Muse sees fresh data and Muse's changes apply without opening the app.
+             Two independent triggers, because Samsung can hold back either one: a periodic job (~30 min) and a
+             backup alarm (~45 min, allowed while the phone is idle) that starts an expedited one-off job.
+             Every attempt is logged (prefs "bgsync") and shown in Settings and to Muse. */
           public class BgSync extends JobService {
-              static final int JOB = 4242;
+              static final int JOB = 4242, NOW = 4243;
               static volatile boolean foreground = false;
               private final Handler h = new Handler(Looper.getMainLooper());
               private WebView web;
               private JobParameters params;
+              private String jsError = "";
+
+              static SharedPreferences prefs(Context c) { return c.getSharedPreferences("bgsync", MODE_PRIVATE); }
+              static void note(Context c, String k, String v) { prefs(c).edit().putString(k, v).putLong(k + "At", System.currentTimeMillis()).apply(); }
 
               public static void schedule(Context c) {
                   JobScheduler js = c.getSystemService(JobScheduler.class);
-                  if (js == null) return;
-                  for (JobInfo j : js.getAllPendingJobs()) if (j.getId() == JOB) return;
-                  JobInfo info = new JobInfo.Builder(JOB, new ComponentName(c, BgSync.class))
-                          .setPeriodic(30 * 60 * 1000L, 10 * 60 * 1000L)
-                          .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                          .setPersisted(true).build();
-                  try { js.schedule(info); } catch (Exception e) { }
+                  if (js != null) {
+                      boolean have = false;
+                      for (JobInfo j : js.getAllPendingJobs()) if (j.getId() == JOB) have = true;
+                      if (!have) {
+                          JobInfo info = new JobInfo.Builder(JOB, new ComponentName(c, BgSync.class))
+                                  .setPeriodic(30 * 60 * 1000L, 10 * 60 * 1000L)
+                                  .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                                  .setPersisted(true).build();
+                          try { js.schedule(info); note(c, "scheduled", "ok"); } catch (Exception e) { note(c, "scheduled", "failed: " + e.getMessage()); }
+                      }
+                  }
+                  alarm(c);
+              }
+
+              /* Backup trigger: an inexact alarm allowed during Doze, about every 45 minutes. */
+              static void alarm(Context c) {
+                  AlarmManager am = c.getSystemService(AlarmManager.class); if (am == null) return;
+                  Intent i = new Intent(c, BgAlarm.class).setAction("uk.thesystem.app.BGSYNC");
+                  PendingIntent pi = PendingIntent.getBroadcast(c, 77, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                  try { am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 45 * 60 * 1000L, pi); } catch (Exception e) { note(c, "alarm", "failed: " + e.getMessage()); }
+              }
+
+              /* Run once, as soon as the network allows (expedited where Android supports it). */
+              static void runNow(Context c, String why) {
+                  JobScheduler js = c.getSystemService(JobScheduler.class); if (js == null) return;
+                  JobInfo.Builder b = new JobInfo.Builder(NOW, new ComponentName(c, BgSync.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
+                  if (Build.VERSION.SDK_INT >= 31) b.setExpedited(true); else b.setOverrideDeadline(60 * 1000L);
+                  try { js.schedule(b.build()); note(c, "trigger", why); }
+                  catch (Exception e) { try { js.schedule(new JobInfo.Builder(NOW, new ComponentName(c, BgSync.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setOverrideDeadline(60 * 1000L).build()); note(c, "trigger", why + " (normal)"); } catch (Exception e2) { note(c, "trigger", "failed: " + e2.getMessage()); } }
+              }
+
+              /* What the app shows in Settings and sends to Muse. */
+              static String info(Context c) {
+                  SharedPreferences p = prefs(c); JSONObject o = new JSONObject();
+                  try {
+                      for (String k : new String[] { "start", "result", "trigger", "scheduled", "alarm" }) { o.put(k, p.getString(k, "")); o.put(k + "At", p.getLong(k + "At", 0)); }
+                      o.put("runs", p.getLong("runs", 0));
+                      android.os.PowerManager pm = c.getSystemService(android.os.PowerManager.class);
+                      o.put("batteryUnrestricted", pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName()));
+                  } catch (Exception e) { }
+                  return o.toString();
               }
 
               @Override
               public boolean onStartJob(JobParameters p) {
-                  if (foreground) return false;
-                  params = p;
+                  Context c = getApplicationContext();
+                  note(c, "start", p.getJobId() == NOW ? "backup alarm" : "periodic job");
+                  if (foreground) { note(c, "result", "skipped: app was open"); return false; }
+                  params = p; jsError = "";
                   h.post(() -> {
                       try {
-                          Context c = getApplicationContext();
                           web = new WebView(c);
                           WebSettings s = web.getSettings();
                           s.setJavaScriptEnabled(true);
@@ -896,29 +954,55 @@ jobs:
                           });
                           web.addJavascriptInterface(new Object() {
                               @JavascriptInterface
-                              public void done() { h.post(() -> finish()); }
+                              public void done() { h.post(() -> finish(jsError.isEmpty() ? "ok" : "ok, with a page error: " + jsError)); }
+                              @JavascriptInterface
+                              public void report(String msg) { jsError = String.valueOf(msg).length() > 200 ? String.valueOf(msg).substring(0, 200) : String.valueOf(msg); }
+                              @JavascriptInterface
+                              public String info() { return BgSync.info(c); }
                               @JavascriptInterface
                               public void setEmergencies(String json) {
                                   getSharedPreferences("emerg", MODE_PRIVATE).edit().putString("plan", json).apply();
-                                  EmergencyReceiver.scheduleAll(getApplicationContext());
+                                  EmergencyReceiver.scheduleAll(c);
                               }
                           }, "AndroidBg");
                           web.loadUrl("https://appassets.androidplatform.net/assets/index.html?bg=1");
-                          h.postDelayed(this::finish, 55000);
-                      } catch (Throwable t) { finish(); }
+                          h.postDelayed(() -> finish("timed out" + (jsError.isEmpty() ? "" : ": " + jsError)), 55000);
+                      } catch (Throwable t) { finish("failed to start: " + t); }
                   });
                   return true;
               }
 
-              private void finish() {
+              private void finish(String result) {
+                  if (params == null) return;
+                  Context c = getApplicationContext();
+                  note(c, "result", result); prefs(c).edit().putLong("runs", prefs(c).getLong("runs", 0) + 1).apply();
                   if (web != null) { try { web.stopLoading(); web.destroy(); } catch (Throwable t) { } web = null; }
-                  if (params != null) { JobParameters p = params; params = null; jobFinished(p, false); }
+                  JobParameters p = params; params = null; jobFinished(p, false);
               }
 
               @Override
               public boolean onStopJob(JobParameters p) {
+                  note(getApplicationContext(), "result", "stopped by Android before finishing");
                   h.post(() -> { params = null; if (web != null) { try { web.destroy(); } catch (Throwable t) { } web = null; } });
                   return true;
+              }
+          }
+          EOF
+          cat > $A/java/uk/thesystem/app/BgAlarm.java <<'EOF'
+          package uk.thesystem.app;
+
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+
+          /* Backup trigger for the background sync, and re-arms everything after a restart or an app update. */
+          public class BgAlarm extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context c, Intent i) {
+                  String a = i.getAction() == null ? "" : i.getAction();
+                  if (Intent.ACTION_BOOT_COMPLETED.equals(a) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) { BgSync.schedule(c); BgSync.runNow(c, "phone restarted or app updated"); return; }
+                  BgSync.alarm(c);
+                  if (!BgSync.foreground) BgSync.runNow(c, "backup alarm");
               }
           }
           EOF
