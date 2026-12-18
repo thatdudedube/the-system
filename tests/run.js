@@ -315,6 +315,16 @@ const CLOCK = `if(!window.__real){ window.__real=today; window.__day=__real(); t
     ok(r.kept, 'stale copy overwrote a newer save'); ok(r.rel, 'did not reload');
     const q = A.run(`(()=>{ S.pendingLU=[[5,4],[6,5]]; replayLevelUps(); return !S.pendingLU; })()`); ok(q, 'pending level-ups not replayed');
   });
+  await test('a sync request that never answers is abandoned, and the next sync still works', async () => {
+    const r = await A.run(`(async()=>{
+      S.cloud=S.cloud||{dev:'sys_DEVICE',mcp:'m',api:'a',at:0,err:''}; window._cloudTimeout=300; let calls=0;
+      window.fetch=(url,opt)=>{ calls++; if(calls===1) return new Promise((res,rej)=>{ if(opt&&opt.signal) opt.signal.addEventListener('abort',()=>rej(new Error('aborted'))); });
+        return Promise.resolve({ok:true,status:200,json:async()=>({commands:[]})}); };
+      const t0=Date.now(); await cloudSync(); const firstMs=Date.now()-t0; const before=S.cloud.at; await cloudSync(); window._cloudTimeout=null;
+      return { firstMs, err:S.cloud.err, recovered:S.cloud.at>before||S.cloud.at>0, calls }; })()`);
+    ok(r.firstMs < 5000, 'stuck request was not abandoned: ' + r.firstMs + 'ms'); ok(r.calls >= 2, 'never tried again'); ok(r.recovered, 'next sync failed');
+    eq(A.errors.length, 0, A.errors.join(' | '));
+  });
   // ---------- persistence ----------
   const snapshot = A.run(`save(); JSON.parse(localStorage.getItem('${KEY}'))`);
   A.close();

@@ -192,4 +192,6 @@ test("undo, briefing and sync warning", () => {
   const now = Date.now();
   assert.match(L.freshenStatus(STATUS, today, now, now - 3 * 3600e3).syncWarning, /3 hours/);
   assert.equal(L.freshenStatus(STATUS, today, now, now - 20 * 60e3).syncWarning, undefined);
+  const withJob = Object.assign({}, STATUS, { sync: { job: { batteryUnrestricted: false, lastResult: "stopped by Android before finishing" } } });
+  const w = L.freshenStatus(withJob, today, now, now - 5 * 3600e3).syncWarning; assert.match(w, /battery optimisation is still on/); assert.match(w, /stopped by Android/);
 });
