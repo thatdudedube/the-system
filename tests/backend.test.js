@@ -216,3 +216,19 @@ test("get_brief: small, worked out, and honest about freshness", () => {
   assert.equal(stale.today.done, 0); assert.equal(stale.today.stillNeeded, 4); assert.ok(stale.sync.warning); assert.equal(stale.sync.minutesOld, 540); assert.equal(stale.sync.prominent, false);
   assert.equal(L.buildBrief(null, today).ready, false);
 });
+
+test("Healthy eating: never ticked directly, only by finishing the food diary with his yes", () => {
+  const y = L.addDays(today, -1);
+  const st = Object.assign({}, STATUS, { tasks: [...STATUS.tasks, { id: "food", name: "Healthy eating", done: false, tickedBy: "finish_food_diary" }],
+    foodToday: { date: today, kcal: 1800, target: 2400, underTarget: true, items: 4, mealsLogged: ["Breakfast", "Lunch", "Dinner"], diaryFinished: false },
+    foodYesterday: { date: y, kcal: 0, target: 2400, underTarget: true, items: 0, mealsLogged: [], diaryFinished: false } });
+  assert.throws(() => L.buildCommand("tick_quest", { quest: "Healthy eating" }, st, today), /never ticked directly/);
+  const c = L.buildCommand("finish_food_diary", {}, st, today);
+  assert.equal(c.args.date, today); assert.match(c.summary, /1800 of 2400 kcal.*will be ticked/);
+  assert.throws(() => L.buildCommand("finish_food_diary", { date: y }, st, today), /Nothing is logged/);
+  assert.throws(() => L.buildCommand("finish_food_diary", { date: L.addDays(today, -2) }, st, today), /previous 1 days/);
+  const over = Object.assign({}, st, { foodToday: Object.assign({}, st.foodToday, { kcal: 2600, underTarget: false }) });
+  assert.match(L.buildCommand("finish_food_diary", {}, over, today).summary, /won't be ticked/);
+  const fresh = L.freshenStatus(Object.assign({}, st, { date: y }), today, Date.now(), Date.now() - 3600e3);
+  assert.equal(fresh.foodYesterday.kcal, 1800); assert.equal(fresh.foodToday, null);
+});

@@ -333,6 +333,33 @@ const CLOCK = `if(!window.__real){ window.__real=today; window.__day=__real(); t
     eq(B.run('S.tasks.length'), snapshot.tasks.length); eq(B.run('S.manualGoals.some(g=>g.id==="gT")'), true);
     eq(B.errors.length, 0, B.errors.join(' | ')); B.close();
   });
+  await test('Healthy eating ticks only when the diary is finished (with his yes), never automatically', async () => {
+    const B = await boot();
+    const r = B.run(CLOCK + `
+      let ft=S.tasks.find(x=>x.link&&x.link.ex==='tracker:food'); if(!ft){ S.tasks.push({id:'hx',name:'Healthy eating',diff:'medium',primary:'Nutrition',secondary:[],link:{ex:'tracker:food',target:1},streak:0,best:0,last:null}); ft=S.tasks[S.tasks.length-1]; }
+      const d=today(), add=(meal,k,dd=d)=>{ S.food[dd]=S.food[dd]||[]; S.food[dd].push({id:'f'+Math.random(),meal,name:meal,qty:1,kcal:k,n:{kcal:k}}); try{ gdChanged(dd); }catch(e){} };
+      add('Breakfast',300); add('Lunch',400); add('Dinner',500); checkFood();
+      const afterMeals=ft.last===d;
+      const tick=applyCloudCommand({id:'h1',type:'tick_quest',args:{task_id:ft.id}});
+      const st=museJSON(); const seen=st.foodToday; const flag=st.tasks.find(x=>x.id===ft.id).tickedBy;
+      const fin=applyCloudCommand({id:'h2',type:'finish_food_diary',args:{}}); const afterFinish=ft.last===d;
+      const und=applyCloudCommand({id:'h3',type:'undo_change',args:{change_id:(S.museUndo[0]||{}).id}}); const afterUndo=[ft.last===d, !!(S.diaryDone||{})[d]];
+      const y=addDays(d,-1); add('Breakfast',200,y); S.lastProcessed=y; ft.last=null; __day=addDays(__day,1); rollover();
+      const midnight=doneOn(y).has(ft.id);
+      const late=applyCloudCommand({id:'h4',type:'finish_food_diary',args:{date:d}});
+      const lateCredited=doneOn(d).has(ft.id);
+      add('Snack',5000,__day); const big=applyCloudCommand({id:'h5',type:'finish_food_diary',args:{}});
+      [afterMeals,tick.ok,seen.diaryFinished,seen.mealsLogged.length,flag,fin.ok,fin.msg,afterFinish,und.ok,afterUndo,midnight,late.ok,lateCredited,big.msg,ft.last===__day]`);
+    const [afterMeals,tickOk,seenDone,seenMeals,flag,finOk,finMsg,afterFinish,undOk,afterUndo,midnight,lateOk,lateCredited,bigMsg,todayTicked] = r;
+    eq(afterMeals, false, 'three meals under target ticked it without finishing the diary');
+    eq(tickOk, false, 'Muse could tick Healthy eating directly'); eq(seenDone, false); eq(seenMeals, 3); eq(flag, 'finish_food_diary');
+    ok(finOk && /under target, Healthy eating ticked/.test(finMsg), finMsg); eq(afterFinish, true, 'finishing the diary under target did not tick it');
+    ok(undOk, 'undo failed'); eq(JSON.stringify(afterUndo), '[false,false]', 'undo did not reopen the diary');
+    eq(midnight, false, 'midnight still credited a day with only breakfast logged');
+    ok(lateOk, 'could not finish yesterday after midnight'); eq(lateCredited, true, 'finishing yesterday after midnight did not count it');
+    ok(/over target/.test(bigMsg), bigMsg); eq(todayTicked, false, 'over-target day was ticked');
+    eq(B.errors.length, 0, B.errors.join(' | ')); B.close();
+  });
   await test('an old save without newer fields still loads', async () => {
     const old = JSON.parse(JSON.stringify(snapshot));
     for (const k of ['todos','emPlan','doneDays','goalOv','customSubs','potions','passStreak','notes','srs','practice','favQuotes','myQuotes','upd','healLog','army','swipe','simple','cleanup1022','fix1026']) delete old[k];
