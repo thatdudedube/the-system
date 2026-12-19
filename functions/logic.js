@@ -228,6 +228,61 @@ function freshenStatus(st, today, now = Date.now(), statusAt = 0) {
   return o;
 }
 
+/* The morning brief, worked out here so Muse only has to show it: small, exact, and the same every time. */
+function buildBrief(raw, today, now = Date.now(), statusAt = 0, extra = {}) {
+  const st = freshenStatus(raw, today, now, statusAt);
+  if (!st) return { ready: false, note: "The System hasn't sent any data yet. Open it once on the phone." };
+  const ageMin = statusAt ? Math.round((now - statusAt) / 60000) : null;
+  const tasks = st.tasks || [], open = tasks.filter(t => !t.done), todos = st.todos || [];
+  const D = { easy: 0, medium: 1, hard: 2 };
+  const quickWins = open.slice().sort((a, b) => (D[a.difficulty] ?? 1) - (D[b.difficulty] ?? 1) || (b.streak || 0) - (a.streak || 0)).slice(0, 3).map(t => t.name);
+  const soon = addDays(today, 3);
+  const overdue = todos.filter(t => t.due && t.due < today).map(t => ({ text: t.text, due: t.due }));
+  const dueToday = todos.filter(t => t.due === today).map(t => t.text);
+  const dueSoon = todos.filter(t => t.due && t.due > today && t.due <= soon).map(t => ({ text: t.text, due: t.due }));
+  const [y, m] = today.split("-").map(Number), monthLeft = new Date(Date.UTC(y, m, 0)).getUTCDate() - Number(today.slice(8, 10)) + 1;
+  const goals = (st.goals || []).filter(g => !g.hidden && !g.met && g.progress < g.target)
+    .map(g => ({ name: g.name, period: g.period, progress: g.progress, target: g.target, daysLeft: g.period === "week" ? (st.daysLeftInWeek ?? null) : monthLeft }))
+    .sort((a, b) => (a.daysLeft ?? 99) - (b.daysLeft ?? 99)).slice(0, 4);
+  const q = (st.quests || []).find(x => (x.steps || []).some(s => !s.done)), step = q ? q.steps.find(s => !s.done) : null;
+  const b = st.briefing || {};
+  const out = {
+    ready: true,
+    asOf: statusAt ? new Date(statusAt).toISOString() : null, minutesOld: ageMin,
+    header: { date: b.date || today, day: b.day ?? null },
+    quote: b.quote || null,
+    today: { passMark: st.passMark, done: st.doneToday, stillNeeded: st.stillNeeded, restDay: !!st.restDay, hp: st.hp, maxHp: st.maxHp, passStreak: st.passStreak || 0, level: st.level, rank: st.rank },
+    yesterday: st.yesterday || null,
+    quickWins, todos: { overdue, today: dueToday, next3Days: dueSoon },
+    goalsBehind: goals,
+    quest: q ? { name: q.name, nextStep: step.t, stepsLeft: q.steps.filter(s => !s.done).length } : null,
+    emergency: st.emergency || null,
+    boss: st.boss ? { name: st.boss.name, hpLeft: st.boss.hpLeft } : null,
+    teaser: b.teaser ? { name: b.teaser.name, link: b.teaser.link, skill: b.teaser.skill, done: !!b.teaser.done } : null,
+    overnight: (extra.recent || []).filter(c => Date.parse(c.queued_at) >= now - 18 * 3600e3 && c.state !== "failed").slice(0, 3).map(c => ({ change: c.change, applied: c.state === "done" })),
+    waitingForPhone: (extra.pending || []).length,
+    briefingAccepted: !!b.acceptedToday, xpForAccepting: b.xpForAccepting ?? null,
+    sync: { minutesOld: ageMin, warning: st.syncWarning || null, prominent: ageMin != null && ageMin >= 720 }
+  };
+  const L = [];
+  if (out.header.day != null) L.push(`${out.header.date} · Day ${out.header.day}`);
+  L.push(out.today.restDay ? "Rest day: no pass mark today." : `${out.today.stillNeeded ? out.today.stillNeeded + " more quest" + (out.today.stillNeeded === 1 ? "" : "s") + " to clear the pass mark (" + out.today.done + "/" + out.today.passMark + ")" : "Pass mark cleared (" + out.today.done + "/" + out.today.passMark + ")"} · HP ${out.today.hp}/${out.today.maxHp}`);
+  if (out.yesterday && out.yesterday.passed != null) L.push(`Yesterday: ${out.yesterday.passed ? "passed" : "missed"} (${out.yesterday.done} done)`);
+  if (quickWins.length && out.today.stillNeeded) L.push("Quickest wins: " + quickWins.join(", "));
+  if (overdue.length) L.push("Overdue: " + overdue.map(t => t.text).join("; "));
+  if (dueToday.length) L.push("Due today: " + dueToday.join("; "));
+  if (dueSoon.length) L.push("Next 3 days: " + dueSoon.map(t => `${t.text} (${t.due.slice(8, 10)}/${t.due.slice(5, 7)})`).join("; "));
+  for (const g of goals) L.push(`${g.name}: ${g.progress}/${g.target}${g.daysLeft != null ? " · " + g.daysLeft + " day" + (g.daysLeft === 1 ? "" : "s") + " left" : ""}`);
+  if (out.boss) L.push(`Weekly boss ${out.boss.name} · ${out.boss.hpLeft} HP left`);
+  if (out.today.passStreak) L.push(`Pass streak ${out.today.passStreak} day${out.today.passStreak === 1 ? "" : "s"} · don't break it`);
+  if (out.quest) L.push(`Quest — ${out.quest.name}: next, ${out.quest.nextStep}`);
+  if (out.teaser && !out.teaser.done) L.push(`Brainteaser: ${out.teaser.name} (Quests → Intellect)`);
+  if (out.emergency) L.push(`EMERGENCY — ${out.emergency.name}: ${out.emergency.task} (${out.emergency.minutesLeft} min left)`);
+  if (out.waitingForPhone) L.push(`${out.waitingForPhone} change${out.waitingForPhone === 1 ? "" : "s"} waiting to reach the phone`);
+  out.lines = L;
+  return out;
+}
+
 /* How fresh the app's last report is, in words. */
 function freshness(statusAt, now = Date.now()) {
   if (!statusAt) return "The System hasn't sent anything yet. Open the app on the phone once.";
@@ -238,4 +293,4 @@ function freshness(statusAt, now = Date.now()) {
 }
 const QUEUED_NOTE = "Queued. The System applies it within a minute if the app is open, otherwise as soon as Dube opens it; ticks still count for the day they were meant for.";
 
-module.exports = { freshenStatus, MEALS, newKey, looksLikeKey, hashKey, keyFromRequest, londonToday, addDays, isDate, UserError, buildCommand, freshness, pick, TYPES, TRACKERS, QUEUED_NOTE };
+module.exports = { buildBrief, freshenStatus, MEALS, newKey, looksLikeKey, hashKey, keyFromRequest, londonToday, addDays, isDate, UserError, buildCommand, freshness, pick, TYPES, TRACKERS, QUEUED_NOTE };
