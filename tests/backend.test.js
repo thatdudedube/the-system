@@ -195,3 +195,24 @@ test("undo, briefing and sync warning", () => {
   const withJob = Object.assign({}, STATUS, { sync: { job: { batteryUnrestricted: false, lastResult: "stopped by Android before finishing" } } });
   const w = L.freshenStatus(withJob, today, now, now - 5 * 3600e3).syncWarning; assert.match(w, /battery optimisation is still on/); assert.match(w, /stopped by Android/);
 });
+
+test("get_brief: small, worked out, and honest about freshness", () => {
+  const now = Date.now(), y = L.addDays(today, -1);
+  const st = Object.assign({}, STATUS, { passMark: 4, doneToday: 1, stillNeeded: 3, hp: 900, maxHp: 1000, daysLeftInWeek: 2, yesterday: { done: 5, passed: true },
+    tasks: [{ id: "a", name: "Make your bed", done: true, difficulty: "easy" }, { id: "b", name: "Read 20 pages", done: false, difficulty: "medium" }, { id: "c", name: "Floss", done: false, difficulty: "easy", streak: 9 }],
+    todos: [{ id: "1", text: "Call the bank", due: y }, { id: "2", text: "Post parcel", due: today }, { id: "3", text: "Book dentist", due: L.addDays(today, 2) }, { id: "4", text: "Someday", due: null }],
+    goals: [{ name: "Badminton", period: "week", progress: 1, target: 2, met: false }, { name: "Done one", period: "week", progress: 2, target: 2, met: true }],
+    quests: [{ id: "q", name: "Deep clean", steps: [{ i: 0, t: "Bin bags", done: true }, { i: 1, t: "Wardrobe", done: false }] }],
+    boss: { name: "Sloth King", hpLeft: 1200 }, passStreak: 3,
+    briefing: { date: "Friday 18 December", day: 40, quote: { text: "Start where you are.", author: "Arthur Ashe" }, acceptedToday: false, teaser: { name: "Connections", link: "https://www.nytimes.com/games/connections", skill: "Critical Thinking", done: false } } });
+  const b = L.buildBrief(st, today, now, now - 10 * 60e3, { recent: [{ change: "Tick Floss", state: "done", queued_at: new Date(now - 3600e3).toISOString() }, { change: "Old", state: "done", queued_at: new Date(now - 30 * 3600e3).toISOString() }], pending: ["Add to-do"] });
+  assert.deepEqual(b.overnight, [{ change: "Tick Floss", applied: true }]); assert.equal(b.waitingForPhone, 1); assert.equal(b.teaser.name, "Connections");
+  assert.ok(b.lines.some(l => /Sloth King · 1200 HP/.test(l))); assert.ok(b.lines.some(l => /Pass streak 3 days/.test(l))); assert.ok(b.lines.some(l => /Brainteaser: Connections/.test(l))); assert.equal(b.sync.prominent, false);
+  assert.equal(b.ready, true); assert.equal(b.minutesOld, 10); assert.deepEqual(b.quickWins, ["Floss", "Read 20 pages"]);
+  assert.deepEqual(b.todos.overdue.map(t => t.text), ["Call the bank"]); assert.deepEqual(b.todos.today, ["Post parcel"]); assert.equal(b.todos.next3Days[0].text, "Book dentist");
+  assert.deepEqual(b.goalsBehind.map(g => g.name + g.daysLeft), ["Badminton2"]); assert.equal(b.quest.nextStep, "Wardrobe"); assert.equal(b.quote.author, "Arthur Ashe");
+  assert.ok(b.lines.some(l => /3 more quests/.test(l))); assert.ok(JSON.stringify(b).length < 3000, "brief stays small");
+  const stale = L.buildBrief(Object.assign({}, st, { date: y }), today, now, now - 9 * 3600e3);
+  assert.equal(stale.today.done, 0); assert.equal(stale.today.stillNeeded, 4); assert.ok(stale.sync.warning); assert.equal(stale.sync.minutesOld, 540); assert.equal(stale.sync.prominent, false);
+  assert.equal(L.buildBrief(null, today).ready, false);
+});
