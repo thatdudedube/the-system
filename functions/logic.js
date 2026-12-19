@@ -52,7 +52,7 @@ const TYPES = ["tick_quest", "untick_quest", "add_todo", "complete_todo", "log_t
   "edit_daily_quest", "delete_daily_quest", "edit_todo", "delete_todo", "add_quest", "log_workout", "delete_workout_log",
   "add_saved_workout", "delete_saved_workout", "log_food", "delete_food",
   "add_goal", "edit_goal", "delete_goal", "log_goal_progress", "add_exercise", "delete_exercise", "update_settings",
-  "undo_change", "accept_briefing"];
+  "undo_change", "accept_briefing", "finish_food_diary"];
 const UNITS = ["reps", "seconds", "minutes", "km", "metres"];
 const MEALS = ["Breakfast", "Lunch", "Dinner", "Snack"];
 const NUTS = { kcal: 5000, protein: 300, carbs: 600, fat: 300, fibre: 150, sugar: 400, saturates: 150, salt: 50 };
@@ -74,6 +74,7 @@ function buildCommand(type, a, status, today) {
   const dateArg = (min) => { const d = a.date ? clean(a.date, 10) : today; if (!isDate(d)) fail("Dates look like 2026-12-17."); if (d > today) fail("That date is in the future."); if (d < addDays(today, -min)) fail(`Only today and the previous ${min} days can be changed.`); return d; };
   switch (type) {
     case "tick_quest": { const t = pick(tasks, a.quest, "daily quest", x => x.name); const date = dateArg(2);
+      if (t.tickedBy === "finish_food_diary" || /^healthy eating$/i.test(t.name || "")) fail(`"${t.name}" is never ticked directly. Ask Dube whether he has logged everything he ate; if he says yes, use finish_food_diary.`);
       if (date === today && t.done) fail(`"${t.name}" is already done today.`);
       return { args: { task_id: t.id, date }, summary: `Tick "${t.name}"${date === today ? "" : " for " + date}` }; }
     case "untick_quest": { const t = pick(tasks, a.quest, "daily quest", x => x.name); if (!t.done) fail(`"${t.name}" isn't ticked today.`);
@@ -193,6 +194,10 @@ function buildCommand(type, a, status, today) {
     case "undo_change": { const list = st.undoable || []; if (!list.length) fail("There's nothing of yours that can be undone right now (or the app hasn't synced since).");
       const q = clean(a.change == null ? "last" : a.change, 200); const u = /^(last|latest|previous)$/i.test(q) ? list[0] : pick(list, q, "change", x => x.change);
       return { args: { change_id: u.id }, summary: `Undo "${u.change}"` }; }
+    case "finish_food_diary": { const date = dateArg(1); const f = date === today ? st.foodToday : st.foodYesterday;
+      if (f && f.date === date && !f.items) fail(`Nothing is logged in the food diary for ${date} yet.`);
+      const fit = f && f.date === date ? ` (${f.kcal} of ${f.target} kcal so far — ${f.underTarget ? "under target, so Healthy eating will be ticked" : "over target, so Healthy eating won't be ticked"})` : "";
+      return { args: { date }, summary: `Finish the food diary for ${date === today ? "today" : date}${fit}` }; }
     case "accept_briefing": { if (st.briefing && st.briefing.acceptedToday && st.date === today) fail("Today's briefing has already been accepted.");
       return { args: {}, summary: "Accept today's briefing" }; }
     case "delete_food": { const x = pick(food, a.entry, "food entry", y => `${y.name} ${y.meal} ${y.date}`);
@@ -219,7 +224,7 @@ function freshenStatus(st, today, now = Date.now(), statusAt = 0) {
   const doneThen = st.doneToday || (st.tasks || []).filter(t => t.done).length;
   o.yesterday = was === addDays(today, -1) ? { done: doneThen, passed: doneThen >= (st.passMark || 0), note: "As of the last time the app synced." } : { note: "The app hasn't synced since " + was + "." };
   (o.tasks || []).forEach(t => { t.done = false; delete t.progress; });
-  o.doneToday = 0; o.stillNeeded = o.passMark; o.restDay = false; o.foodToday = null;
+  o.doneToday = 0; o.stillNeeded = o.passMark; o.restDay = false; o.foodYesterday = was === addDays(today, -1) ? (st.foodToday || null) : null; o.foodToday = null;
   (o.todos || []).forEach(t => { t.overdue = !!(t.due && t.due < today); });
   if (o.trackers) Object.values(o.trackers).forEach(x => { x.count = 0; });
   o.date = today; o.lastSyncedDay = was;
