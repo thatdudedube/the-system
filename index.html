@@ -806,7 +806,6 @@ function rollover(){
   let d=S.lastProcessed; const t=today(); if(d>=t) return;
   while(d<t){
     S.recap[d]=S.recap[d]||0;
-    { const ft=S.tasks.find(x=>x.link&&x.link.ex==='tracker:food'); if(ft&&ft.last!==d&&foodDay(d).length&&kcalDay(d)<=kcalAllow(d)){ ft.streak=(ft.last===prevActiveDay(d))?ft.streak+1:1; ft.best=Math.max(ft.best,ft.streak); ft.last=d; sys('Healthy eating credited',d+' was logged under target — quest counted.'); } }
     const dn=doneOn(d); const done=S.tasks.filter(x=>dn.has(x.id)); const need=Math.min(S.threshold||6,S.tasks.length);
     if(S.tasks.length>0){ const pct=done.length/S.tasks.length; let h=0; if(done.length===S.tasks.length){ S.flawless++; h=100; } else if(pct>=.8) h=50; else if(done.length>=need) h=20; if(h){ const before=S.hp; S.hp=Math.min(MAXHP,S.hp+h); if(S.hp>before) sys('HP restored','+'+(S.hp-before)+' HP for '+d+' ('+done.length+'/'+S.tasks.length+' quests)'); } }
     if(S.restDays&&S.restDays[d]){ S.noLossDays++; d=addDays(d,1); continue; }
@@ -1228,7 +1227,7 @@ function museJSON(){ const d=today(), now=new Date(); const need=Math.min(S.thre
     passMark:need, doneToday:S.tasks.filter(t=>t.last===d).length, totalQuests:S.tasks.length, stillNeeded:Math.max(0,need-S.tasks.filter(t=>t.last===d).length), restDay:!!(S.restDays||{})[d],
     hp:S.hp, maxHp:MAXHP, xpMultiplier:st?st.m:1, shields:S.tokens, passStreak:S.passStreak||0, level:charLevel(S).lvl, rank:rankOf(charLevel(S).lvl),
     yesterday:{done:S.tasks.filter(t=>yd.has(t.id)).length, passed:S.tasks.filter(t=>yd.has(t.id)).length>=need},
-    tasks:S.tasks.map(t=>({id:t.id,name:t.name,done:t.last===d,streak:t.streak||0,difficulty:t.diff,subcategory:t.primary,secondary:t.secondary||[],essential:!!t.essential,progress:t.link?linkTotal(t)+'/'+targetOf(t)+' '+linkUnit(t):undefined})),
+    tasks:S.tasks.map(t=>({id:t.id,name:t.name,done:t.last===d,tickedBy:t.link&&t.link.ex==='tracker:food'?'finish_food_diary':undefined,streak:t.streak||0,difficulty:t.diff,subcategory:t.primary,secondary:t.secondary||[],essential:!!t.essential,progress:t.link?linkTotal(t)+'/'+targetOf(t)+' '+linkUnit(t):undefined})),
     todos:(S.todos||[]).filter(x=>!x.done).map(x=>({id:x.id,text:x.text,due:x.due||null,overdue:!!(x.due&&x.due<d),difficulty:x.diff,subcategory:x.sub})),
     quests:(S.quests||[]).filter(q=>q.status!=='done').map(q=>({id:q.id,name:q.name,steps:q.steps.map((x,i)=>({i,t:x.t,done:!!x.d}))})),
     trackers:{water:{count:habitCount('water'),target:8,unit:'cups'},teeth:{count:habitCount('teeth'),target:2},stairs:{count:habitCount('stairs'),target:20,unit:'flights'},steps:{count:habitCount('steps'),target:10000}},
@@ -1236,7 +1235,7 @@ function museJSON(){ const d=today(), now=new Date(); const need=Math.min(S.thre
     boss:(S.boss&&!S.boss.defeated)?{name:S.boss.name,hpLeft:Math.max(0,S.boss.maxHp-bossDamage())}:null,
     recentSets:(S.sets||[]).filter(x=>x.date>=addDays(d,-2)).slice(-40).map(x=>{ const ex=exById(x.ex); return {id:x.id,date:x.date,exercise:ex?ex.name:x.ex,variant:x.variant,amount:x.amt,unit:ex?ex.unit:'',xp:x.xp}; }),
     food:[addDays(d,-1),d].flatMap(dd=>foodDay(dd).map(x=>({id:x.id,date:dd,meal:x.meal,name:x.name,qty:x.qty||1,kcal:x.kcal||0}))),
-    foodToday:(()=>{ try{ return {kcal:kcalDay(d),target:kcalAllow(d)}; }catch(e){ return null; } })(),
+    foodToday:(()=>{ try{ return museFoodDay(d); }catch(e){ return null; } })(), foodYesterday:(()=>{ try{ return museFoodDay(addDays(d,-1)); }catch(e){ return null; } })(),
     skills:ALL_SUBS.map(n=>({name:n,skill:SUB_SKILL[n],about:(SUB_DESC[n]&&SUB_DESC[n].d)||''})),
     exercises:allExercises().map(e=>({id:e.id,name:e.name,unit:e.unit,category:e.cat||'Custom',custom:(S.customEx||[]).some(c=>c.id===e.id),xpPerUnit:e.xp,primary:e.primary,variants:Object.keys(e.variants||{}),intensity:e.variants||{}})),
     goals:museGoals(),
@@ -1246,6 +1245,7 @@ function museJSON(){ const d=today(), now=new Date(); const need=Math.min(S.thre
     sync:(()=>{ const j=bgJobInfo(); const t=x=>x?new Date(x).toISOString():null; return {source:BG?'background':'app',backgroundLast:t(S.bgLastAt),appLast:t(S.appLastAt),job:j?{lastAttempt:t(j.startAt),lastResult:j.result||null,lastResultAt:t(j.resultAt),lastTrigger:j.trigger||null,runs:j.runs||0,batteryUnrestricted:!!j.batteryUnrestricted,scheduled:j.scheduled||null}:null}; })(),
     undoable:(S.museUndo||[]).slice(0,10).map(u=>({id:u.id,change:u.summary,at:new Date(u.at).toISOString()})),
     text:museStatus() }; }
+function museFoodDay(dd){ const items=foodDay(dd); return {date:dd,kcal:Math.round(kcalDay(dd)),target:Math.round(kcalAllow(dd)),underTarget:kcalDay(dd)<=kcalAllow(dd),items:items.length,mealsLogged:GD_MEALS.filter(m=>items.some(x=>x.meal===m)),diaryFinished:!!(S.diaryDone||{})[dd],healthyEating:foodHealthy(dd)}; }
 function museGoals(){ const out=[]; for(const p of ['week','month']){ const k=periodKey(p), f=periodFilter(p);
     for(const g of AUTO_GOALS){ if(g.period!==p) continue; let prog=0; try{ prog=Math.round(g.prog(f)*10)/10; }catch(e){} out.push({id:g.id,kind:'auto',period:p,name:gName(g),target:gTarget(g),progress:prog,met:!!S.goalsDone[g.id+'|'+k],xp:gXp(g),subcategory:gPrim(g),hidden:gHidden(g)}); }
     for(const g of (S.manualGoals||[])){ if(g.period!==p) continue; out.push({id:g.id,kind:'manual',period:p,name:g.name,target:g.target,progress:(S.manualCounts||{})[g.id+'|'+k]||0,met:!!S.goalsDone[g.id+'|'+k],xp:g.xp,subcategory:g.primary,secondary:g.secondary||[]}); } }
@@ -1260,6 +1260,7 @@ function undoCapture(c){ const a=c.args||{}, t=c.type, d0=today();
   if(UNDO_ADDS[t]) return {k:'add',type:t,ids:(UNDO_ADDS[t]()||[]).map(x=>x.id)};
   if(t==='log_food'){ const d=a.date||d0; return {k:'addFood',d,ids:(S.food[d]||[]).map(x=>x.id)}; }
   if(t==='tick_quest'){ const x=S.tasks.find(y=>y.id===a.task_id); if(!x) return null; const d=a.date||d0; return {k:'tick',task_id:x.id,d,prev:clone({last:x.last,streak:x.streak,best:x.best,prevLast:x.prevLast,prevStreak:x.prevStreak}),dd:clone((S.doneDays||{})[d]||[]),logs:S.log.filter(e=>e.task===x.id&&e.date===d).length}; }
+  if(t==='finish_food_diary'){ const d=a.date||d0, x=S.tasks.find(y=>y.link&&y.link.ex==='tracker:food'); return {k:'diary',d,was:!!(S.diaryDone||{})[d],task_id:x?x.id:null,prev:x?clone({last:x.last,streak:x.streak,best:x.best,prevLast:x.prevLast,prevStreak:x.prevStreak}):null,dd:clone((S.doneDays||{})[d]||[]),logs:x?S.log.filter(e=>e.task===x.id&&e.date===d).length:0}; }
   if(t==='untick_quest') return {k:'untick',task_id:a.task_id};
   if(t==='edit_daily_quest'||t==='delete_daily_quest'){ const i=S.tasks.findIndex(y=>y.id===a.task_id); return i<0?null:{k:'restore',coll:'tasks',i,obj:clone(S.tasks[i])}; }
   if(t==='edit_todo'||t==='delete_todo'){ const i=S.todos.findIndex(y=>y.id===a.todo_id); return i<0?null:{k:'restore',coll:'todos',i,obj:clone(S.todos[i])}; }
@@ -1283,6 +1284,10 @@ function undoApply(u){ const d0=today();
         else { const L=UNDO_ADDS[u.type](); L.splice(L.findIndex(y=>y.id===x.id),1); } }
       return 'Removed what was added.'; }
     case 'addFood':{ const fresh=(S.food[u.d]||[]).filter(x=>!u.ids.includes(x.id)); S.food[u.d]=(S.food[u.d]||[]).filter(x=>u.ids.includes(x.id)); gdChanged(u.d); return fresh.length?'Removed from the food diary.':'Nothing left to undo.'; }
+    case 'diary':{ S.diaryDone=S.diaryDone||{}; if(u.was) S.diaryDone[u.d]=true; else delete S.diaryDone[u.d]; const x=u.task_id&&S.tasks.find(y=>y.id===u.task_id);
+      if(x&&u.prev){ Object.assign(x,u.prev); S.doneDays=S.doneDays||{}; S.doneDays[u.d]=u.dd; let extra=S.log.filter(e=>e.task===x.id&&e.date===u.d).length-u.logs;
+        for(let i=S.log.length-1;i>=0&&extra>0;i--){ if(S.log[i].task===x.id&&S.log[i].date===u.d){ S.log.splice(i,1); extra--; } } recomputeRecap(u.d); }
+      return 'Food diary reopened.'; }
     case 'tick':{ const x=S.tasks.find(y=>y.id===u.task_id); if(!x) return 'That quest no longer exists.';
       if(u.d===d0&&x.last===d0&&u.prev.last!==d0){ toggleTask(x.id); return 'Unticked.'; }
       Object.assign(x,u.prev); S.doneDays=S.doneDays||{}; S.doneDays[u.d]=u.dd; let extra=S.log.filter(e=>e.task===x.id&&e.date===u.d).length-u.logs;
@@ -1312,6 +1317,7 @@ function applyCloudCommandRaw(c){ const a=c.args||{}, d0=today(); const okSub=x=
   const task=id=>S.tasks.find(x=>x.id===id);
   switch(c.type){
     case 'tick_quest':{ const t=task(a.task_id); if(!t) return {ok:false,msg:'That daily quest no longer exists.'}; const d=a.date||d0;
+      if(t.link&&t.link.ex==='tracker:food') return {ok:false,msg:'Healthy eating is only ticked by finishing the food diary.'};
       if(d===d0){ if(t.last===d0) return {ok:true,msg:'Already done today.'}; toggleTask(t.id); return {ok:true,msg:'Ticked.'}; }
       if(doneOn(d).has(t.id)) return {ok:true,msg:'Already counted for '+d+'.'};
       const judged=d<S.lastProcessed; creditTaskDay(t,d); save(); return {ok:true,msg:judged?'XP added for '+d+', but that day had already been judged, so HP did not change.':'Counted for '+d+'.'}; }
@@ -1334,6 +1340,11 @@ function applyCloudCommandRaw(c){ const a=c.args||{}, d0=today(); const okSub=x=
     case 'delete_workout_log':{ if(!(S.sets||[]).some(x=>x.id===a.set_id)) return {ok:true,msg:'Already gone.'}; delSet(a.set_id); return {ok:true,msg:'Removed with its XP.'}; }
     case 'add_saved_workout':{ const items=(a.items||[]).filter(it=>exById(it.ex)&&Number(it.amt)>0).map(it=>({ex:it.ex,variant:it.variant||'',amt:Number(it.amt)})); if(!items.length) return {ok:false,msg:'None of those exercises exist.'}; S.workouts=S.workouts||[]; S.workouts.push({id:'w'+Date.now(),name:String(a.name).slice(0,80),rounds:Math.max(1,Number(a.rounds)||1),items,desc:String(a.description||'').slice(0,600)}); save(); return {ok:true,msg:'Saved in Train → workouts.'}; }
     case 'delete_saved_workout':{ if(!(S.workouts||[]).some(w=>w.id===a.workout_id)) return {ok:true,msg:'Already gone.'}; S.workouts=S.workouts.filter(w=>w.id!==a.workout_id); save(); return {ok:true,msg:'Deleted.'}; }
+    case 'finish_food_diary':{ const d=a.date||d0; if(d<addDays(d0,-1)||d>d0) return {ok:false,msg:'Only today or yesterday.'}; if(!foodDay(d).length) return {ok:false,msg:'Nothing is logged for '+d+' yet.'};
+      S.diaryDone=S.diaryDone||{}; const was=!!S.diaryDone[d]; S.diaryDone[d]=true; const k=Math.round(kcalDay(d)), al=Math.round(kcalAllow(d)), under=kcalDay(d)<=kcalAllow(d);
+      const ft=S.tasks.find(x=>x.link&&x.link.ex==='tracker:food');
+      if(d===d0) checkFood(); else if(under&&ft&&!doneOn(d).has(ft.id)) creditTaskDay(ft,d);
+      save(); return {ok:true,msg:(was?'Diary was already closed. ':'Diary closed. ')+fmt(k)+' of '+fmt(al)+' kcal — '+(under?(ft?'under target, Healthy eating ticked.':'under target.'):'over target, so Healthy eating is not ticked.')}; }
     case 'log_food':{ const d=a.date||d0; const meal=GD_MEALS.includes(a.meal)?a.meal:(d===d0?gdDefaultMeal():'Snack'); const n=gdClean(a.n||{}); const qty=Math.max(0.05,Number(a.qty)||1); S.food=S.food||{}; S.food[d]=S.food[d]||[];
       S.food[d].push({id:'f'+Date.now()+Math.random().toString(36).slice(2,6),meal,name:String(a.name).slice(0,120),n,qty,kcal:Math.round(n.kcal*qty),time:d===d0?gdHM():'',via:'muse'});
       try{ const L=gd().lib; L.recent=[{name:String(a.name),n},...L.recent.filter(r=>r.name!==a.name)].slice(0,40); }catch(e){} gdChanged(d); return {ok:true,msg:'Logged to '+meal+' · '+Math.round(n.kcal*qty)+' kcal · today '+kcalDay(d0)+'/'+kcalAllow(d0)+' kcal.'}; }
@@ -1849,7 +1860,7 @@ function gdDiaryHTML(){
   const fib=nutDay(d,'fibre'), fg=gl.fibre||30, C=2*Math.PI*48, off=C*(1-Math.min(fib/fg,1));
   const bars=GD_NUTS.filter(n=>n[0]!=='kcal'&&n[0]!=='fibre').map(([k,l,u])=>{ const val=nutDay(d,k), g=gl[k]||1, over=GD_LIMITS.includes(k)&&val>g; return `<div class="gd-nut ${over?'over':''}"><span>${l}</span><div class="bar"><i style="width:${Math.min(100,val/g*100)}%"></i></div><span class="v"><b>${r1(val)}${u}</b> / ${g}${u}</span></div>`; }).join('');
   const water=habitCount('water',d), meals=new Set(foodDay(d).map(x=>x.meal)), done=(S.diaryDone||{})[d];
-  const state=d!==today()?'':foodHealthy(d)?'<span class="ok">Healthy eating ✓</span>':`Log ${['Breakfast','Lunch','Dinner'].filter(m=>!meals.has(m)).join(', ')||'all meals'}${food>allow?' · over target':''} for the quest`;
+  const state=d!==today()?'':foodHealthy(d)?'<span class="ok">Healthy eating ✓</span>':done?'Over target today':`${['Breakfast','Lunch','Dinner'].some(m=>!meals.has(m))?'Log '+['Breakfast','Lunch','Dinner'].filter(m=>!meals.has(m)).join(', ')+', then f':'F'}inish the diary for the quest${food>allow?' · over target':''}`;
   let h=`<div class="row gd-daynav"><button class="btn sm" onclick="gdShift(-1)" aria-label="Previous day">‹</button><b class="disp" style="font-size:20px">${lbl}</b><button class="btn sm" onclick="gdShift(1)" aria-label="Next day" ${d>=addDays(today(),1)?'disabled':''}>›</button></div>
   <div class="win">
     <div class="gd-eq"><div><div class="kcal">${fmt(food)}</div><span>Food</span></div><div class="gd-tap gd-exbtn" onclick="gdExBreak('${d}')" role="button" aria-label="Exercise breakdown"><div class="kcal">${s.exAdds?'−':''}${fmt(gdExKcal(d))}</div><span>Exercise ›</span></div><div><div class="kcal">${fmt(net)}</div><span>= Net</span></div><div class="${rem<0?'neg':'pos'}"><div class="kcal">${fmt(Math.abs(rem))}</div><span>${rem<0?'over':'left'} of ${fmt(base)}</span></div></div>
@@ -2157,7 +2168,7 @@ function gdCamSnap(){ const v=document.getElementById('gdCamV'); if(!v||!v.video
   c.getContext('2d').drawImage(v,0,0,c.width,c.height); const image=c.toDataURL('image/jpeg',0.85).split(',')[1]; const kind=gdCamFor; gdCamClose();
   if(kind==='photo') gdMealRun(image); else gdLabelRun(image); }
 
-function foodHealthy(d=today()){ const items=foodDay(d); if(!items.length) return false; const meals=new Set(items.map(x=>x.meal)); const complete=(meals.has('Breakfast')&&meals.has('Lunch')&&meals.has('Dinner'))||(S.diaryDone||{})[d]; return !!complete&&kcalDay(d)<=kcalAllow(d); }
+function foodHealthy(d=today()){ const items=foodDay(d); if(!items.length) return false; const meals=new Set(items.map(x=>x.meal)); const complete=!!(S.diaryDone||{})[d]; return complete&&kcalDay(d)<=kcalAllow(d); }
 function finishDiary(){ const d=today(); if(!foodDay(d).length){ sys('Diary','Log at least one meal first.'); return; } S.diaryDone=S.diaryDone||{}; S.diaryDone[d]=true; checkFood(); save(); render(); sys('Diary closed',kcalDay(d)<=kcalAllow(d)?fmt(kcalDay(d))+' kcal — under target. Healthy eating ticked.':fmt(kcalDay(d))+' kcal — over target today.'); }
 function checkFood(){ const d=today(); const t=S.tasks.find(x=>x.link&&x.link.ex==='tracker:food'); if(!t) return; if(foodHealthy(d)) completeLinked('tracker:food'); else if(t.last===d&&kcalDay(d)>kcalAllow(d)){ t.last=t.prevLast||null; t.streak=t.prevStreak||0; sys('Healthy eating lost','Over '+fmt(kcalAllow(d))+' kcal today — the quest has unticked.'); } }
 let scanner=null;
